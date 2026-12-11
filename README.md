@@ -1,8 +1,13 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Lumi-node/ORC/main/docs/assets/figures/banner.jpg" alt="Pixel art of the Arena: an orc challenger raises a burning axe inside a glowing ring on a stone platform, while the current warchief watches from a throne built of server racks. The title reads ORC!! Battle for Control!" width="100%">
+</p>
+
 # ORC
 
-ORC is a Python library that decides which of your AI agents handles each kind of task
-by contest: a challenger and the current leader attempt the same task, a judge scores both,
-and the winner handles that kind of task until another agent beats it.
+**Orchestration by Ruthless Competition.** ORC is a Python library that decides which of your
+AI agents handles each kind of task by contest: a challenger and the current leader attempt
+the same task, a judge scores both, and the winner handles that kind of task until another
+agent beats it.
 
 <p align="center">
   <a href="https://pypi.org/project/orc-arena/"><img src="https://img.shields.io/pypi/v/orc-arena" alt="PyPI version"></a>
@@ -16,9 +21,13 @@ This repository is the source of the `orc-arena` package (import name `orc`). It
 interfaces that pip installs with it. The Dynabots-core repository also holds an older copy of
 this engine, named `dynabots-orc`, which is not on PyPI. To use ORC, install `orc-arena`.
 
-**Status:** version 0.1.1. The tests cover the arena, trials, judges and challenge strategies.
-Nothing in the repository measures whether choosing agents by contest gives better results
-than assigning them by hand.
+> Standard orchestration is weak. Static hierarchies are boring.
+> In ORC, leadership is earned in the Arena.
+
+**Status:** version 0.1.1, built for fun and out of curiosity: what happens when agents have to
+fight for their jobs? The orc theme is on purpose. The tests cover the arena, trials, judges
+and challenge strategies. Nothing in the repository measures whether choosing agents by
+contest gives better results than assigning them by hand.
 
 <p align="center">
   <picture>
@@ -34,14 +43,19 @@ score leads the domain from then on. Leadership is therefore decided by results 
 instead of being fixed in code. A challenge runs the task twice, so how often agents challenge
 is a setting.
 
-## Try it
+In ORC's own words: agents are **Warriors**, the judge is the **Elder**, the leader of a
+domain is its **Warchief**, and a contest is a **Trial** in **The Arena**. Both sets of names
+work in code ([the themed API](#the-themed-api)).
+
+## Try it: 30 seconds to combat
 
 ```bash
 pip install orc-arena
 ```
 
 Python 3.10 or later. This example needs no model and no API key. Its two agents are stand-ins,
-one that always succeeds and one that always fails, so the judge's choice is predictable.
+one that always fails (Grog) and one that always succeeds (Thrall), so the judge's choice is
+predictable.
 
 ```python
 import asyncio
@@ -66,7 +80,10 @@ class StubAgent:
 
 
 arena = Arena(
-    agents=[StubAgent("Sloppy", works=False), StubAgent("Careful", works=True)],
+    agents=[
+        StubAgent("Grog the Sloppy", works=False),
+        StubAgent("Thrall the Careful", works=True),
+    ],
     judge=MetricsJudge(),  # scores success, speed and cost; success weighs most
     config=ArenaConfig(challenge_probability=1.0),  # challenge whenever allowed
     on_challenge=lambda leader, challenger, domain: print(f"  {challenger} challenges {leader}"),
@@ -88,22 +105,22 @@ asyncio.run(main())
 It prints:
 
 ```text
-leader at start: Sloppy
+leader at start: Grog the Sloppy
 Add an index
-  Careful challenges Sloppy
-  Careful now leads 'database'
-  handled by Careful, trial: True
+  Thrall the Careful challenges Grog the Sloppy
+  Thrall the Careful now leads 'database'
+  handled by Thrall the Careful, trial: True
 Fix the slow query
-  Sloppy challenges Careful
-  handled by Careful, trial: True
+  Grog the Sloppy challenges Thrall the Careful
+  handled by Thrall the Careful, trial: True
 Archive old rows
-  handled by Careful, trial: False
+  handled by Thrall the Careful, trial: False
 ```
 
-Sloppy leads at the start only because it is listed first. On the first task Careful
-challenges, the judge scores its success above Sloppy's failure, and Careful takes over. On the
-second task Sloppy challenges back and loses. On the third, Sloppy is still waiting out the
-cooldown that follows a challenge (300 seconds by default), so nobody challenges and Careful
+Grog leads at the start only because he is listed first. On the first task Thrall
+challenges, the judge scores his success above Grog's failure, and Thrall takes over. On the
+second task Grog challenges back and loses. On the third, Grog is still waiting out the
+cooldown that follows a challenge (300 seconds by default), so nobody challenges and Thrall
 handles the task alone. `get_warlord` is the standard API's name for the leader.
 
 ## How it works
