@@ -1,273 +1,366 @@
-<p align="center">
-  <img src="./assets/banner.jpg" alt="ORC!! Battle for Control" width="100%"/>
-</p>
+# ORC
 
-<h1 align="center">ORC</h1>
-<h3 align="center">Orchestration by Ruthless Competition</h3>
-
-<p align="center">
-  <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
-  <a href="https://python.org"><img src="https://img.shields.io/badge/Python-3.10+-blue.svg" alt="Python"></a>
-  <a href="https://pypi.org/project/orc-arena/"><img src="https://img.shields.io/pypi/v/orc-arena.svg" alt="PyPI"></a>
-  <a href="https://github.com/Lumi-node/ORC/actions"><img src="https://img.shields.io/github/actions/workflow/status/Lumi-node/ORC/ci.yml?branch=main" alt="CI"></a>
-  <img src="https://img.shields.io/badge/Status-The_Horde_is_Ready-red.svg" alt="Status">
-</p>
+ORC is a Python library that decides which of your AI agents handles each kind of task
+by contest: a challenger and the current leader attempt the same task, a judge scores both,
+and the winner handles that kind of task until another agent beats it.
 
 <p align="center">
-  <em>Standard orchestration is weak. Static hierarchies are boring.<br/>In ORC, leadership is earned in the Arena.</em>
+  <a href="https://pypi.org/project/orc-arena/"><img src="https://img.shields.io/pypi/v/orc-arena" alt="PyPI version"></a>
+  <a href="https://github.com/Lumi-node/ORC/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Lumi-node/ORC/ci.yml?branch=main&label=CI" alt="CI status"></a>
+  <a href="https://github.com/Lumi-node/ORC/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Lumi-node/ORC" alt="License"></a>
+  <a href="https://pypi.org/project/orc-arena/"><img src="https://img.shields.io/pypi/pyversions/orc-arena" alt="Python versions"></a>
 </p>
 
----
+This repository is the source of the `orc-arena` package (import name `orc`). It is built on
+[dynabots-core](https://github.com/Lumi-node/Dynabots-core), a small package of shared agent
+interfaces that pip installs with it. The Dynabots-core repository also holds an older copy of
+this engine, named `dynabots-orc`, which is not on PyPI. To use ORC, install `orc-arena`.
 
+**Status:** version 0.1.1. The tests cover the arena, trials, judges and challenge strategies.
+Nothing in the repository measures whether choosing agents by contest gives better results
+than assigning them by hand.
 
-## 30 Seconds to Combat
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Lumi-node/ORC/main/docs/assets/figures/round-dark.svg">
+    <img src="https://raw.githubusercontent.com/Lumi-node/ORC/main/docs/assets/figures/round-light.svg" alt="One task in the Arena. A task for the database domain arrives. If no other agent that claims the domain challenges, the current leader handles it alone. If one does, the leader and that challenger both attempt the task, the judge scores the two attempts, and the winner becomes the leader that handles the next tasks of the domain. A tie keeps the leader." width="760">
+  </picture>
+</p>
+
+Each agent claims one or more domains, such as `database` or `frontend`. For every domain one
+agent is the leader: it handles that domain's tasks. Any other agent that claims the domain may
+challenge it on a task. Then both run the task, a judge scores the two results, and the higher
+score leads the domain from then on. Leadership is therefore decided by results on real tasks
+instead of being fixed in code. A challenge runs the task twice, so how often agents challenge
+is a setting.
+
+## Try it
 
 ```bash
 pip install orc-arena
 ```
+
+Python 3.10 or later. This example needs no model and no API key. Its two agents are stand-ins,
+one that always succeeds and one that always fails, so the judge's choice is predictable.
 
 ```python
 import asyncio
-from orc import TheArena, Warrior, Elder
 
-# Create your warriors
+from dynabots_core import TaskResult
+from orc import Arena, ArenaConfig, MetricsJudge
+
+
+class StubAgent:
+    """Stands in for a real agent: it always succeeds, or always fails."""
+
+    def __init__(self, name, works):
+        self.name = name
+        self.works = works
+        self.capabilities = ["sql"]
+        self.domains = ["database"]  # both agents claim the same domain
+
+    async def process_task(self, task, context):
+        if self.works:
+            return TaskResult.success(task_id=context["task_id"], data=f"{self.name}: done")
+        return TaskResult.failure(task_id=context["task_id"], error="query failed")
+
+
+arena = Arena(
+    agents=[StubAgent("Sloppy", works=False), StubAgent("Careful", works=True)],
+    judge=MetricsJudge(),  # scores success, speed and cost; success weighs most
+    config=ArenaConfig(challenge_probability=1.0),  # challenge whenever allowed
+    on_challenge=lambda leader, challenger, domain: print(f"  {challenger} challenges {leader}"),
+    on_succession=lambda old, new, domain: print(f"  {new} now leads '{domain}'"),
+)
+
+
+async def main():
+    print("leader at start:", arena.get_warlord("database"))
+    for task in ["Add an index", "Fix the slow query", "Archive old rows"]:
+        print(task)
+        result = await arena.process(task, domain="database")
+        print(f"  handled by {result.winner}, trial: {result.was_challenged}")
+
+
+asyncio.run(main())
+```
+
+It prints:
+
+```text
+leader at start: Sloppy
+Add an index
+  Careful challenges Sloppy
+  Careful now leads 'database'
+  handled by Careful, trial: True
+Fix the slow query
+  Sloppy challenges Careful
+  handled by Careful, trial: True
+Archive old rows
+  handled by Careful, trial: False
+```
+
+Sloppy leads at the start only because it is listed first. On the first task Careful
+challenges, the judge scores its success above Sloppy's failure, and Careful takes over. On the
+second task Sloppy challenges back and loses. On the third, Sloppy is still waiting out the
+cooldown that follows a challenge (300 seconds by default), so nobody challenges and Careful
+handles the task alone. `get_warlord` is the standard API's name for the leader.
+
+## How it works
+
+### Leaders and challenges
+
+These are the rules in [`orc/arena/arena.py`](https://github.com/Lumi-node/ORC/blob/main/orc/arena/arena.py)
+and [`orc/arena/trial.py`](https://github.com/Lumi-node/ORC/blob/main/orc/arena/trial.py),
+with the defaults from `ArenaConfig`.
+
+- **Domains.** An agent's domains come from its `domains` property, or from `capabilities`
+  if it has none. `arena.process(task, domain="database")` sends the task to that domain.
+  Without `domain`, the Arena guesses it by looking for domain names and capabilities in the
+  task text.
+- **The first leader** of a domain is the first agent in the list that claims it.
+- **What the leader does.** When nobody challenges, the leader alone runs the task and its
+  result is returned. In a contest it defends, and a tie keeps it in place.
+- **Who may challenge.** Another agent that claims the domain, has not challenged there in the
+  last `challenge_cooldown_seconds` (300), has a reputation of at least
+  `min_reputation_to_challenge` (0.2), passes a random draw at `challenge_probability` (0.3),
+  and whose `challenge_strategy` agrees. If several qualify, one is drawn at random, weighted by
+  reputation.
+- **The contest (a trial).** The leader and the challenger run the task at the same time, each
+  with a limit of `trial_timeout_seconds` (300). An error or a timeout counts as a failed
+  attempt. The judge returns a verdict, and the winner's result is what `process` returns.
+- **Reputation.** Every agent starts at 0.5 in each of its domains, kept between 0 and 1. A
+  challenger that wins gains 0.1 and the old leader loses 0.1. A leader that defends gains 0.05
+  and the challenger loses 0.05.
+- **Forced rotation.** After `max_consecutive_defenses` (10) defences in a row, the domain
+  passes to the other claimant with the highest reputation.
+- **State** is kept in memory. Pass `reputation_store=` (the `ReputationStore` protocol from
+  dynabots-core) to also write reputation to your own storage.
+
+Not implemented in 0.1.1, although the names exist: `ArenaConfig.leadership_decay_rate` and
+`min_trials_for_leadership` are not read by the Arena, and a leader does not hand work to the
+agents it beat (`Warchief.command()` only keeps a list).
+
+### Judges
+
+A judge receives the task and the two attempts and returns a `Verdict` with a winner (or
+`"tie"`), the reasoning and per-agent scores.
+
+| Judge | How it decides |
+|---|---|
+| `MetricsJudge(weights=None, accuracy_checker=None, latency_threshold_ms=5000, cost_threshold=0.10)` | Weighted sum of accuracy, speed and cost, by default 0.5, 0.3 and 0.2. Accuracy is 1 for a successful `TaskResult` and 0 for a failed one, unless you pass `accuracy_checker`, an async function `(task, result) -> 0..1`. Scores less than 0.05 apart are a tie. |
+| `LLMJudge(llm, criteria=None, system_prompt=None)` | Shows both results to a model through an `LLMProvider` and asks it, in JSON, which is better against the criteria. |
+| `ConsensusJudge(judges, require_majority=True, tiebreaker="first")` | Runs several judges and takes a vote. |
+
+```python
+from dynabots_core.providers import OllamaProvider
+from orc import ConsensusJudge, Elder, LLMJudge, MetricsJudge
+
+llm = OllamaProvider(model="qwen2.5:7b")  # needs the ollama extra and a running Ollama server
+
+# A model compares the two results
+elder = Elder(judge=LLMJudge(llm, criteria=["accuracy", "completeness", "efficiency"]))
+
+# Numbers only
+elder = Elder(judge=MetricsJudge(weights={"accuracy": 0.5, "latency": 0.3, "cost": 0.2}))
+
+# Several judges vote
+elder = Elder(judge=ConsensusJudge([LLMJudge(llm), MetricsJudge(), MetricsJudge()]))
+```
+
+The Arena does not record a cost for an attempt, so in a trial the cost term of `MetricsJudge`
+is the same for both agents (0.5).
+
+### Challenge strategies
+
+An agent's `challenge_strategy` attribute decides whether it challenges once the random draw
+has passed. Without one, an agent uses `AlwaysChallenge`.
+
+| Strategy | Challenges when |
+|---|---|
+| `AlwaysChallenge()` | Always. |
+| `ReputationBased(threshold=0.1)` | Its reputation in the domain exceeds the leader's by more than `threshold`. |
+| `CooldownStrategy(base_cooldown=300, loss_multiplier=2.0, max_cooldown=3600)` | Its own cooldown has passed. The cooldown grows after each loss you record with `record_loss(domain)`; the Arena does not call it, so used alone this behaves like `AlwaysChallenge`. |
+| `SpecialistStrategy(specialties=None, min_reputation=0.3)` | The domain is one of `specialties` and its reputation is at least `min_reputation`. |
+
+```python
+from orc import AlwaysChallenge, CooldownStrategy, ReputationBased, SpecialistStrategy
+
+agent.challenge_strategy = AlwaysChallenge()  # the default
+agent.challenge_strategy = ReputationBased(threshold=0.1)
+agent.challenge_strategy = CooldownStrategy(base_cooldown=60)
+agent.challenge_strategy = SpecialistStrategy(specialties=["database"])
+```
+
+### The themed API
+
+The same engine is also available under ORC's own names. `TheArena` is a subclass of `Arena`.
+
+| ORC name | Plain meaning | Standard API |
+|---|---|---|
+| `Warrior` | An agent that sends each task to one model with one system prompt | Any object with `name`, `capabilities` and `process_task` |
+| `Elder` | The judge | A `Judge` such as `MetricsJudge` |
+| `TheArena` | The arena; `battle()` is `process()`, and it prints a line for each challenge, succession and verdict | `Arena` |
+| `Warchief` | The leader of a domain, as returned by `get_warchief(domain)` | `get_warlord(domain)`, which returns the name |
+
+```python
+import asyncio
+
+from dynabots_core.providers import OllamaProvider
+from orc import Elder, LLMJudge, TheArena, Warrior
+
+qwen = OllamaProvider(model="qwen2.5:7b")  # local models pulled with `ollama pull`
+gemma = OllamaProvider(model="gemma3:1b")
+
 grog = Warrior(
     name="Grog",
-    llm_client="gpt-4o",                          # Standard AI model
-    system_prompt="You are a senior backend dev",  # Standard agent prompt
+    llm_client=qwen,  # an LLMProvider; a plain string gives a stand-in that calls no model
+    system_prompt="You are a senior backend developer.",
     capabilities=["code_review", "debugging"],
     domains=["backend", "python"],
 )
-
 thrall = Warrior(
     name="Thrall",
-    llm_client="claude-sonnet-4-20250514",
-    system_prompt="You are an infrastructure architect",
+    llm_client=gemma,
+    system_prompt="You are an infrastructure architect.",
     capabilities=["system_design", "scaling"],
-    domains=["backend", "infrastructure"],         # Overlaps with Grog!
+    domains=["backend", "infrastructure"],  # shares "backend" with Grog
 )
 
-# The Elder judges all combat
-elder = Elder(judge=MetricsJudge())
+elder = Elder(judge=LLMJudge(qwen, criteria=["correctness", "clarity"]))
+arena = TheArena(warriors=[grog, thrall], elder=elder, challenge_probability=0.5)
 
-# Enter the Arena
-arena = TheArena(warriors=[grog, thrall], elder=elder)
-result = await arena.battle("Optimize the database connection pooling")
 
-print(f"Winner: {result.winner}")
+async def main():
+    result = await arena.battle("Optimize the database connection pooling", domain="backend")
+    print(result.winner, result.was_challenged)
+    print(arena.get_warchief("backend"))
+
+
+asyncio.run(main())
 ```
 
-> The wrapper is ORC-themed, but the arguments are standard AI concepts.
-> `Warrior` = Agent. `Elder` = Judge. `TheArena` = Orchestrator.
+Two details of `Warrior` and `Elder`:
 
----
+- `llm_client` takes an `LLMProvider` object. A string such as `"gpt-4o"` does not select a
+  model: the Warrior then returns a stand-in answer after a random 50 to 500 ms. Two stand-ins
+  judged by `MetricsJudge` always tie, and a tie keeps the leader.
+- `Elder(llm=provider, evaluation_criteria="correctness, clarity")` builds an `LLMJudge`. With
+  neither `judge` nor `llm`, an Elder uses `MetricsJudge`; `evaluator_model` is stored but not used.
 
+### Real models
 
-## What is ORC?
-
-**ORC** (Orchestration by Ruthless Competition) is a multi-agent framework where AI agents compete for leadership through trials.
-
-Unlike traditional orchestrators where a static "manager" routes tasks forever, ORC uses **competitive dynamics**:
-
-1. A task enters **The Arena**
-2. **Warriors** (agents) that claim the domain compete
-3. **The Elder** (judge) evaluates the combatants
-4. The winner becomes **The Warchief** — the leader for that domain
-5. The Warchief holds power until successfully challenged
-
-**It is an ever-changing, competition-based orchestration system.**
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         THE ARENA                               │
-│                                                                 │
-│    ┌───────────┐     challenges      ┌───────────┐             │
-│    │ Warrior A │ ──────────────────> │ Warrior B │             │
-│    │(Contender)│                     │ (WARCHIEF)│             │
-│    └───────────┘                     └───────────┘             │
-│         │                                 │                     │
-│         │          TRIAL BY TASK          │                     │
-│         │    ┌───────────────────────┐    │                     │
-│         └───>│  Same task, both      │<───┘                     │
-│              │  attempt solution     │                          │
-│              └──────────┬────────────┘                          │
-│                         │                                       │
-│                         v                                       │
-│              ┌───────────────────────┐                          │
-│              │      THE ELDER        │                          │
-│              │  Evaluates quality    │                          │
-│              └──────────┬────────────┘                          │
-│                         │                                       │
-│              Winner becomes / stays WARCHIEF                    │
-└─────────────────────────────────────────────────────────────────┘
-```
-
----
-
-
-## The Reign of the Warchief
-
-Once the Elder declares a victor, the winning Warrior is elevated to **Warchief**. They hold domain leadership until defeated.
-
-- **Dynamic Leadership** — No hard-coded orchestrators. The best agent for the task *takes* command.
-- **Continuous Improvement** — Agents must defend their position. Complacency means dethronement.
-- **Reputation System** — Track agent performance across domains over time.
-- **Forced Rotation** — Even dominant Warchiefs are rotated after too many consecutive defenses.
+Agents and `LLMJudge` reach models through the `LLMProvider` protocol from dynabots-core, which
+has providers for Ollama, OpenAI and Anthropic:
 
 ```python
-# Check who rules each domain
-warchief = arena.get_warchief("backend")
-print(f"Backend Warchief: {warchief}")
+from anthropic import AsyncAnthropic
+from openai import AsyncOpenAI
 
-# Get the full leaderboard
-leaderboard = arena.get_leaderboard("backend", limit=5)
-for entry in leaderboard:
-    crown = "👑" if entry["is_warlord"] else "  "
-    print(f"  {crown} {entry['agent']}: rep={entry['reputation']:.2f}")
+from dynabots_core.providers import AnthropicProvider, OllamaProvider, OpenAIProvider
+
+local = OllamaProvider(model="qwen2.5:7b")
+openai = OpenAIProvider(AsyncOpenAI(), model="gpt-4o")
+claude = AnthropicProvider(AsyncAnthropic(), model="<a current Claude model ID>")
 ```
 
----
+The OpenAI and Anthropic providers take a client you create. `AnthropicProvider` defaults to
+`claude-3-5-sonnet-20241022`, which Anthropic has retired, so pass `model=`.
+[`examples/model_showdown.py`](https://github.com/Lumi-node/ORC/blob/main/examples/model_showdown.py)
+runs up to three local Ollama models against each other on five coding tasks, with an
+`LLMJudge`; without Ollama it falls back to stand-ins.
 
+## What it can be used for
 
-## Judges (The Elders)
+- Comparing two versions of an agent on the tasks it really receives, with a running record.
+- Comparing models or prompts on the same tasks and keeping a leaderboard per domain.
+- Letting a new agent take over a domain only after it beats the current one.
 
-Elders evaluate trial outcomes. Three built-in options:
+## Reference
 
-```python
-from orc import LLMJudge, MetricsJudge, ConsensusJudge
-
-# LLM-based — an AI judges the AI
-elder = Elder(judge=LLMJudge(llm, criteria=["accuracy", "completeness", "efficiency"]))
-
-# Metrics-based — cold, hard numbers
-elder = Elder(judge=MetricsJudge(weights={"accuracy": 0.5, "latency": 0.3, "cost": 0.2}))
-
-# Consensus — multiple judges vote
-elder = Elder(judge=ConsensusJudge([judge1, judge2, judge3]))
-```
-
----
-
-
-## Challenge Strategies
-
-Warriors can use different strategies for when to challenge the Warchief:
-
-```python
-from orc import AlwaysChallenge, ReputationBased, CooldownStrategy, SpecialistStrategy
-
-# Berserker — always challenges
-grog.challenge_strategy = AlwaysChallenge()
-
-# Calculating — only challenges if reputation is higher
-thrall.challenge_strategy = ReputationBased(threshold=0.1)
-
-# Patient — waits after losses, exponential backoff
-sylvanas.challenge_strategy = CooldownStrategy(base_cooldown=60)
-
-# Specialist — only challenges in specific domains
-gazlowe.challenge_strategy = SpecialistStrategy(specialties=["engineering"])
-```
-
----
-
-
-## Why ORC?
-
-| Traditional Orchestration | ORC |
-|---------------------------|-----|
-| Central coordinator decides | Leadership emerges from competition |
-| Static role assignment | Dynamic, earned leadership |
-| Single point of failure | Any agent can lead |
-| No quality pressure | Continuous improvement through trials |
-| One agent does everything | Best agent for each domain rises |
-
-### Use Cases
-
-- **Agent A/B Testing** — Compare agent implementations head-to-head on real tasks
-- **Model Evaluation** — Pit GPT-4o vs Claude vs local models, get a leaderboard
-- **Self-Optimizing Systems** — The best agent for each domain naturally rises to the top
-- **Research** — Study emergent hierarchies in multi-agent systems
-
----
-
-
-## Two APIs, One Engine
-
-ORC provides two ways to use it:
-
-### Themed API (fun)
-
-```python
-from orc import TheArena, Warrior, Elder, Warchief
-
-grog = Warrior(name="Grog", llm_client="gpt-4o", system_prompt="...")
-elder = Elder(judge=MetricsJudge())
-arena = TheArena(warriors=[grog], elder=elder)
-result = await arena.battle("task")
-```
-
-### Standard API (professional)
-
-```python
-from orc import Arena, ArenaConfig, MetricsJudge
-
-arena = Arena(
-    agents=[my_agent_1, my_agent_2],
-    judge=MetricsJudge(),
-    config=ArenaConfig(challenge_probability=0.3),
-)
-result = await arena.process("task")
-```
-
-Same engine. Same performance. Pick your style.
-
----
-
-
-## Installation
+### Install
 
 ```bash
-# Core (no LLM dependencies)
-pip install orc-arena
-
-# With LLM support
-pip install orc-arena[openai]      # OpenAI
-pip install orc-arena[anthropic]   # Anthropic
-pip install orc-arena[ollama]      # Ollama (local)
-pip install orc-arena[all]         # Everything
+pip install orc-arena               # ORC and dynabots-core, no model SDKs
+pip install "orc-arena[openai]"     # with the OpenAI SDK
+pip install "orc-arena[anthropic]"  # with the Anthropic SDK
+pip install "orc-arena[ollama]"     # with the Ollama client, for local models
+pip install "orc-arena[all]"        # all three
 ```
+
+### `ArenaConfig`
+
+| Field | Default | Effect |
+|---|---|---|
+| `challenge_probability` | 0.3 | Chance that an eligible agent considers challenging on a task |
+| `min_reputation_to_challenge` | 0.2 | Lowest reputation that may challenge |
+| `challenge_cooldown_seconds` | 300 | Wait after an agent's challenge in a domain, win or lose |
+| `max_consecutive_defenses` | 10 | Defences in a row before the domain is passed on |
+| `trial_timeout_seconds` | 300 | Time limit for each attempt in a trial |
+| `parallel_trial_execution` | `True` | Run the two attempts at the same time |
+| `default_reputation` | 0.5 | Starting reputation |
+| `min_trials_for_leadership` | 1 | Not used in 0.1.1 |
+| `leadership_decay_rate` | 0.01 | Not used in 0.1.1 |
+
+### `Arena`
+
+| Call | Returns |
+|---|---|
+| `Arena(agents, judge, config=None, reputation_store=None, on_challenge=None, on_succession=None, on_trial_complete=None)` | The arena. `on_challenge(leader, challenger, domain)` and `on_succession(old, new, domain)` are called with names; `on_trial_complete(verdict)` with the `Verdict`. |
+| `await arena.process(task, domain=None, context=None)` | A `TrialResult`: `winner`, `winner_result` (a `TaskResult`), `data`, `was_challenged`, `verdict`, both attempts, `duration_ms` |
+| `arena.get_warlord(domain)` | The leader's name, or `None` |
+| `arena.get_reputation(agent_name, domain)` | A number from 0 to 1 |
+| `arena.get_leaderboard(domain, limit=10)` | Dicts with `agent`, `reputation`, `wins`, `losses`, `is_warlord`, best first |
+| `arena.get_trial_history(limit=50)` | The latest `TrialResult`s of contested tasks |
+| `arena.register_agent(agent)`, `arena.unregister_agent(name)` | Add or remove an agent |
+
+```python
+for entry in arena.get_leaderboard("backend", limit=5):
+    role = "leader" if entry["is_warlord"] else ""
+    print(f"{entry['agent']}: reputation {entry['reputation']:.2f}, "
+          f"won {entry['wins']}, lost {entry['losses']} {role}")
+```
+
+### Examples
+
+| File | What it runs |
+|---|---|
+| [`examples/quick_battle.py`](https://github.com/Lumi-node/ORC/blob/main/examples/quick_battle.py) | Three stand-in Warriors on five tasks; no model needed |
+| [`examples/full_campaign.py`](https://github.com/Lumi-node/ORC/blob/main/examples/full_campaign.py) | Stand-in Warriors across four domains, a challenge strategy, leaderboards |
+| [`examples/model_showdown.py`](https://github.com/Lumi-node/ORC/blob/main/examples/model_showdown.py) | Local Ollama models on coding tasks, judged by a model |
 
 ### Docker
 
 ```bash
 docker build -t orc .
-docker run orc
+docker run orc  # runs examples/quick_battle.py
 ```
 
----
-
-
-## Development
+### Development
 
 ```bash
 git clone https://github.com/Lumi-node/ORC.git
-cd orc
-
+cd ORC
 pip install -e ".[dev]"
 pytest tests/ -v
-
-# Run examples
 python examples/quick_battle.py
-python examples/full_campaign.py
 ```
 
----
+### Repository layout
 
-## Built With
-
-ORC is powered by [dynabots-core](https://github.com/Lumi-node/Dynabots-core) — a zero-dependency protocol foundation for multi-agent systems. ORC is the first in a family of orchestration frameworks, each exploring a different paradigm for coordinating AI agents.
+```text
+orc/             the orc-arena package
+  arena/         Arena, ArenaConfig, Trial, TrialResult
+  judges/        MetricsJudge, LLMJudge, ConsensusJudge
+  strategies/    AlwaysChallenge, ReputationBased, CooldownStrategy, SpecialistStrategy
+  themed/        Warrior, Elder, Warchief, TheArena
+dynabots_core/   a copy of dynabots-core kept in this repository; not part of the orc-arena package
+examples/        runnable examples
+tests/           pytest suite
+docs/            documentation site source; figure sources in docs/assets/figures/src
+```
 
 ## License
 
-Apache 2.0 - See [LICENSE](LICENSE) for details.
+Apache License 2.0. See [LICENSE](https://github.com/Lumi-node/ORC/blob/main/LICENSE) and
+[NOTICE](https://github.com/Lumi-node/ORC/blob/main/NOTICE).
