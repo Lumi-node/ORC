@@ -4,15 +4,25 @@
 
 **Standard orchestration is weak. Static hierarchies are boring. In ORC, leadership is earned in the Arena.**
 
+ORC is a Python library that decides which of your AI agents handles each kind of task by
+contest. A challenger and the current leader attempt the same task, a judge scores both, and
+the winner handles that kind of task until another agent beats it.
+
 ---
 
 ## Why ORC?
 
-Traditional multi-agent systems use static orchestrators. A central coordinator decides who does what, forever. But that's boring—and fragile.
+A common way to run several agents is a fixed router: someone decides in code which agent
+gets which task, and that choice stays until someone edits it.
 
-ORC is different. AI agents **compete** for leadership through trials. The best agent for each domain **rises to the top**. Leadership is never permanent. Agents must defend their position or be dethroned.
+ORC lets the results decide instead. Each agent claims one or more **domains**. For every
+domain one agent is the leader. Other agents that claim the domain may challenge it on a task,
+both run it, and the higher score leads from then on. Leadership is never permanent, and a
+leader that keeps winning is still rotated out after `max_consecutive_defenses` defences.
 
-It's Darwinian. It's dynamic. It's ruthless. It's ORC.
+It is a curiosity, built for fun. The orc theme is on purpose, and nothing in the repository
+measures whether choosing agents this way beats assigning them by hand. What the tests cover
+is the arena, trials, judges and challenge strategies.
 
 ---
 
@@ -20,15 +30,19 @@ It's Darwinian. It's dynamic. It's ruthless. It's ORC.
 
 === "Competition-Based"
 
-    Agents don't request permission. They compete for leadership. The Warlord holds domain leadership until defeated.
+    Agents claim domains instead of being assigned them. The Warlord holds a domain until a
+    challenger beats it in a Trial.
 
 === "Any LLM Provider"
 
-    Built on `dynabots-core`. Works with OpenAI, Anthropic, Ollama, or any LLM provider. Swap models at runtime.
+    An agent is any object with `name`, `capabilities` and `process_task`. The provider
+    classes in `dynabots-core` wrap OpenAI, Anthropic and Ollama behind one `LLMProvider`
+    protocol, so a Warrior can use any of them, or your own provider.
 
-=== "Battle-Tested"
+=== "Pluggable Judges"
 
-    Used in production for model evaluation, prompt engineering, and self-optimizing agent routing. Proven reliability.
+    Score trials with numbers (`MetricsJudge`), with a model (`LLMJudge`), by vote
+    (`ConsensusJudge`), or with a judge you write.
 
 ---
 
@@ -40,43 +54,49 @@ Install ORC:
 pip install orc-arena
 ```
 
-Create Warriors and enter The Arena:
+Create Warriors and enter The Arena. This example needs no model and no API key: a string for
+`llm_client` makes a Warrior that returns a stand-in answer without calling any model.
 
 ```python
 import asyncio
-from orc import TheArena, Warrior, Elder
-from orc.judges import MetricsJudge
+
+from orc import Elder, MetricsJudge, TheArena, Warrior
+
 
 async def main():
-    # Create Warriors (agents)
+    # Create Warriors (agents). Both claim the "backend" domain.
     grog = Warrior(
         name="Grog",
-        llm_client="gpt-4o",
+        llm_client="stand-in",
         system_prompt="You are a senior backend developer.",
         domains=["backend", "python"],
     )
 
     thrall = Warrior(
         name="Thrall",
-        llm_client="claude-sonnet-4-20250514",
+        llm_client="stand-in",
         system_prompt="You are an infrastructure architect.",
         domains=["backend", "infrastructure"],
     )
 
-    # Create Elder judge
+    # Create the Elder (judge)
     elder = Elder(judge=MetricsJudge())
 
     # Enter The Arena
-    arena = TheArena(warriors=[grog, thrall], elder=elder)
+    arena = TheArena(warriors=[grog, thrall], elder=elder, challenge_probability=1.0)
 
     # Battle for domain leadership
-    result = await arena.battle("Optimize database connection pooling")
-    print(f"Winner: {result.winner}")
+    result = await arena.battle("Optimize database connection pooling", domain="backend")
+    print(f"Winner: {result.winner}, trial: {result.was_challenged}")
+
 
 asyncio.run(main())
 ```
 
-That's it. Warriors. Elder. Arena. Battle.
+It prints a challenge line, the Elder's ruling and the winner. Two stand-ins both succeed, so
+`MetricsJudge` rules a tie and Grog, who is listed first, keeps the throne. To see a leader
+change, use agents that differ, as in the [Quick Start](getting-started/quick-start.md), or
+give the Warriors real models ([Model Showdown](guides/model-showdown.md)).
 
 ---
 
@@ -86,73 +106,78 @@ That's it. Warriors. Elder. Arena. Battle.
 ┌─────────────────────────────────────────────┐
 │                  THE ARENA                  │
 │                                             │
-│  Task arrives → Domain inferred             │
+│  Task arrives → domain given, or guessed    │
 │       ↓                                     │
-│  Warlord handles it (default)               │
+│  Does an agent that claims the domain       │
+│  challenge? (random draw + its strategy)    │
 │       ↓                                     │
-│  Does a challenger emerge? (probabilistic)  │
-│       ↓                                     │
-│  YES: Trial (head-to-head combat)           │
-│       ├─ Both agents try same task          │
-│       ├─ Elder judges quality               │
-│       └─ Winner becomes new Warlord         │
-│       ↓                                     │
-│  NO: Warlord keeps command                  │
+│  NO:  the Warlord handles the task alone    │
+│                                             │
+│  YES: Trial (head-to-head)                  │
+│       ├─ Warlord and challenger both try    │
+│       ├─ Elder scores both attempts         │
+│       └─ Higher score leads; a tie keeps    │
+│          the Warlord                        │
 └─────────────────────────────────────────────┘
 ```
 
-Every domain has a **Warlord** — the current leader. But dominance is never guaranteed. Challengers emerge, trials are fought, and leadership can change in minutes.
+Every domain has a **Warlord**, the current leader. Challengers emerge by chance, trials are
+fought, and leadership can change on any contested task.
 
 ---
 
 ## Themed API
 
-ORC wraps the technical concepts in fantasy language:
+ORC wraps the technical concepts in orc language:
 
 | ORC Theme | What It Is |
 |-----------|-----------|
-| **Warrior** | An AI agent (LLM + system prompt) |
-| **Elder** | A judge that evaluates quality |
-| **Warchief** | The winning leader |
-| **The Arena** | The orchestration engine |
-| **Trial** | Head-to-head evaluation |
-| **Reputation** | Performance score |
-| **Domain** | Capability area |
-| **Succession** | Leadership change |
+| **Warrior** | An agent: a model (or stand-in) plus a system prompt |
+| **Elder** | A judge that scores the two attempts |
+| **Warchief** | The leader of a domain, as returned by `get_warchief` |
+| **The Arena** | The engine that runs tasks and trials |
+| **Trial** | Head-to-head contest on one task |
+| **Reputation** | A 0 to 1 score per agent and domain |
+| **Domain** | A kind of task that agents claim |
+| **Succession** | A change of leader |
 
-Use the themed API for fun, or drop down to the standard `Arena` API for production environments.
+Use the themed API for fun, or the standard `Arena` API with your own agent classes. They run
+the same engine.
 
 ---
 
 ## Learn More
 
-- **[Installation Guide](getting-started/installation.md)** — Set up ORC in minutes
-- **[Quick Start](getting-started/quick-start.md)** — Run your first battle
-- **[Core Concepts](getting-started/concepts.md)** — Understand the architecture
-- **[Model Showdown Guide](guides/model-showdown.md)** — Compare LLMs in action
-- **[API Reference](reference/arena.md)** — Full API documentation
+- **[Installation Guide](getting-started/installation.md)**: set up ORC
+- **[Quick Start](getting-started/quick-start.md)**: run your first battle
+- **[Core Concepts](getting-started/concepts.md)**: the rules of the Arena
+- **[Model Showdown Guide](guides/model-showdown.md)**: compare models on your tasks
+- **[API Reference](reference/arena.md)**: generated from the docstrings
 
 ---
 
 ## Use Cases
 
-**Model A/B Testing** — Compare GPT-4o vs Claude vs local models. Run real tasks. Get a leaderboard.
+**Comparing models.** Put two or three models on your own tasks and read the leaderboard.
 
-**Prompt Engineering** — Test different system prompts. See which performs best across trials.
+**Comparing prompts.** Test different system prompts against each other on the same tasks.
 
-**Self-Optimizing Routing** — The best agent for each domain naturally rises to the top. No manual routing needed.
+**Routing between agents.** Let a new agent take over a domain only after it beats the current one.
 
-**Research** — Study emergent hierarchies in multi-agent systems. Watch leadership dynamics unfold.
+**Experiments.** Watch how leadership moves under different challenge settings.
+
+These are what the library is shaped for. None of them has been measured against a baseline
+in this repository.
 
 ---
 
 ## Built On
 
-ORC is powered by [dynabots-core](https://github.com/Lumi-node/Dynabots-core) — a zero-dependency protocol foundation for multi-agent systems.
+ORC is built on [dynabots-core](https://github.com/Lumi-node/Dynabots-core), a small package of
+shared agent interfaces (agent, judge, LLM provider and task result types).
 
 Published on [PyPI](https://pypi.org/project/orc-arena/) as `orc-arena`. Open source under Apache 2.0.
 
 ---
 
 **The horde is ready. Enter the Arena.**
-

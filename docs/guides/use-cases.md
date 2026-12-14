@@ -1,24 +1,34 @@
 # Use Cases
 
-**Real-world applications of competitive multi-agent orchestration.**
+What ORC is shaped for, with code. ORC is a curiosity built for fun. These are ways to use it,
+not results: nothing in this repository measures whether picking agents by contest beats
+assigning them by hand.
+
+Every trial runs a task twice and, with an `LLMJudge`, adds a judge call. The examples that
+call models need the provider extras (`pip install "orc-arena[all]"`), API keys for hosted
+models, and a running Ollama server for local ones.
 
 ---
 
-## 1. Model Selection (Which LLM?)
+## 1. Model Selection (Which Model?)
 
-**Problem:** You have multiple LLM options (GPT-4, Claude, Llama). Which one is best for YOUR tasks?
-
-Benchmarks are generic. You need empirical evidence on your specific use cases.
+**Problem:** You have several models to choose from. Published benchmarks are generic, and you
+want to see them on your own tasks.
 
 ### Solution
 
-Run ORC's Model Showdown:
+Put each model in a Warrior, claim the same domain, and let a judge compare answers. The full
+walkthrough is the [Model Showdown](model-showdown.md) guide.
 
 ```python
 import asyncio
-from orc import TheArena, Warrior, Elder
-from orc.judges import LLMJudge
-from dynabots_core.providers import OllamaProvider, OpenAIProvider, AnthropicProvider
+
+from anthropic import AsyncAnthropic
+from openai import AsyncOpenAI
+
+from dynabots_core.providers import AnthropicProvider, OllamaProvider, OpenAIProvider
+from orc import Elder, LLMJudge, TheArena, Warrior
+
 
 async def main():
     # Judge model
@@ -27,14 +37,14 @@ async def main():
     # Warriors using different models
     gpt4 = Warrior(
         name="GPT-4o",
-        llm_client=OpenAIProvider(model="gpt-4o"),
+        llm_client=OpenAIProvider(AsyncOpenAI(), model="gpt-4o"),
         system_prompt="You are an expert...",
         domains=["analysis"],
     )
 
     claude = Warrior(
         name="Claude",
-        llm_client=AnthropicProvider(model="claude-3-opus-20250219"),
+        llm_client=AnthropicProvider(AsyncAnthropic(), model="claude-opus-5-5"),
         system_prompt="You are an expert...",
         domains=["analysis"],
     )
@@ -62,46 +72,44 @@ async def main():
     ]
 
     for task in tasks:
-        result = await arena.battle(task)
+        await arena.battle(task, domain="analysis")
 
-    # Winner: clear choice for your domain
-    leaderboard = arena.get_leaderboard("analysis")
-    best_model = leaderboard[0]["agent"]
-    print(f"Deploy: {best_model}")
+    # The leaderboard orders by reputation
+    for entry in arena.get_leaderboard("analysis"):
+        print(entry["agent"], entry["reputation"], entry["wins"], entry["losses"])
+
 
 asyncio.run(main())
 ```
 
-### Benefit
+### What you get
 
-- **Empirical** — Based on your real tasks, not generic benchmarks
-- **Clear winner** — Leaderboard shows the best model for YOU
-- **Cost-aware** — Pick the cheapest model that's "good enough"
-- **Reproducible** — Run quarterly to see if new models are better
+- A record of which model won each trial, on your tasks
+- A reputation per model that moves 0.1 for a challenger's win and 0.05 for a defence
+- Not a cost comparison: the Arena does not track cost
+- Not a benchmark: three tasks and one judge model make an anecdote
 
 ---
 
 ## 2. Prompt Engineering (Which Prompt?)
 
-**Problem:** Different system prompts produce different results. Which system prompt is best?
-
-ORC lets you compare prompts head-to-head.
+**Problem:** Different system prompts give different results. Which one works for your tasks?
 
 ### Solution
 
-Same model, different prompts:
+The same model, different prompts:
 
 ```python
-from orc import Warrior, Elder, TheArena
-from orc.judges import LLMJudge
+from openai import AsyncOpenAI
+
 from dynabots_core.providers import OpenAIProvider
+from orc import Elder, LLMJudge, TheArena, Warrior
 
-judge_llm = OpenAIProvider(model="gpt-4o")
+llm = OpenAIProvider(AsyncOpenAI(), model="gpt-4o")
 
-# Same model, different prompts
 analytical = Warrior(
     name="Analytical",
-    llm_client=OpenAIProvider(model="gpt-4o"),
+    llm_client=llm,
     system_prompt="""You are a data analyst. Focus on numbers and trends.
 Be precise. Avoid speculation.""",
     domains=["analysis"],
@@ -109,7 +117,7 @@ Be precise. Avoid speculation.""",
 
 creative = Warrior(
     name="Creative",
-    llm_client=OpenAIProvider(model="gpt-4o"),
+    llm_client=llm,
     system_prompt="""You are a creative analyst. Find novel insights.
 Look for interesting patterns. Be imaginative.""",
     domains=["analysis"],
@@ -117,203 +125,188 @@ Look for interesting patterns. Be imaginative.""",
 
 concise = Warrior(
     name="Concise",
-    llm_client=OpenAIProvider(model="gpt-4o"),
+    llm_client=llm,
     system_prompt="""You are a concise analyst. Be brief and direct.
 Skip fluff. Deliver actionable insights fast.""",
     domains=["analysis"],
 )
 
-elder = Elder(judge=LLMJudge(judge_llm))
+elder = Elder(judge=LLMJudge(llm))
 
 arena = TheArena(
     warriors=[analytical, creative, concise],
     elder=elder,
 )
 
-# Run on your tasks...
-# Winner: best system prompt for your use case
+# Run your tasks with arena.battle(task, domain="analysis"), then read
+# arena.get_leaderboard("analysis")
 ```
 
-### Benefit
+### What you get
 
-- **Optimize without cost** — Try unlimited prompts (cheap compared to new models)
-- **Domain-specific** — Find the prompt that works best for YOUR tasks
-- **Iterative** — Refine winning prompt, test again
-- **Team-driven** — Sales team suggests prompt, test it
+- The same task answered under each prompt, with a judge's choice between each pair that meets
+- Here the judge and the contestants are one model, which may favour its own style
 
 ---
 
-## 3. Agent Routing (Self-Optimizing)
+## 3. Agent Routing (Let a New Agent Earn a Domain)
 
-**Problem:** You have multiple agents (data team, code team, writing team). Which agent should handle each task?
-
-Static routing is hard-coded. ORC's competitive system automatically routes to the best agent.
+**Problem:** You have several agents, and a new or changed agent should take over a kind of
+task only after it beats the current one.
 
 ### Solution
 
-Multi-domain arena:
+Give each agent the domains it claims. Overlap is what starts a contest:
 
 ```python
-from orc import Warrior, Elder, TheArena
-from orc.judges import LLMJudge
+from orc import Elder, LLMJudge, TheArena, Warrior
 
-# Specialist agents
 data_agent = Warrior(
     name="DataAgent",
-    llm_client=...,
+    llm_client=llm,  # an LLMProvider, as above
     system_prompt="You specialize in data analysis and SQL...",
     domains=["data_analysis", "sql", "metrics"],
 )
 
-code_agent = Warrior(
-    name="CodeAgent",
-    llm_client=...,
-    system_prompt="You specialize in Python development...",
-    domains=["backend", "python", "architecture"],
+new_data_agent = Warrior(
+    name="DataAgentV2",
+    llm_client=llm,
+    system_prompt="You specialize in SQL and data analysis, and you show your queries...",
+    domains=["data_analysis", "sql"],  # overlaps with DataAgent
 )
 
 docs_agent = Warrior(
     name="DocsAgent",
-    llm_client=...,
+    llm_client=llm,
     system_prompt="You specialize in technical writing...",
-    domains=["documentation", "copywriting", "communication"],
+    domains=["documentation"],
 )
 
-# Single judge
-elder = Elder(judge=LLMJudge(...))
+elder = Elder(judge=LLMJudge(llm))
 
-# Arena with multiple domains
-arena = TheArena(
-    warriors=[data_agent, code_agent, docs_agent],
-    elder=elder,
-)
+arena = TheArena(warriors=[data_agent, new_data_agent, docs_agent], elder=elder)
 
-# Incoming tasks
-async def route_task(task_description):
-    # Let the arena decide
-    result = await arena.battle(task_description)
-    # Winner is the best agent for this task
-    return result.winner
 
-# Over time, warchiefs emerge for each domain
-data_warchief = arena.get_warchief("data_analysis")
-code_warchief = arena.get_warchief("backend")
-docs_warchief = arena.get_warchief("documentation")
+async def route_task(task_description, domain):
+    # The domain's leader handles it; a challenger may be tried against it
+    result = await arena.battle(task_description, domain=domain)
+    return result.data
+
+
+# Who leads a domain right now
+print(arena.get_warchief("data_analysis"))
 ```
 
-### Benefit
+### What you get
 
-- **No manual routing** — Arena figures out the best agent automatically
-- **Adapts over time** — If an agent improves, it naturally wins more domains
-- **Self-optimizing** — Leadership changes as agents perform
-- **Fair competition** — Every agent gets a chance to prove itself
+- A leader per domain, changed only by a trial win
+- The old leader still handles tasks until it is beaten
+- Domains claimed by one agent are never contested. Without a `domain`, the Arena guesses it
+  from the task text, so pass `domain=` when you know it.
 
 ---
 
-## 4. Research (Emergent Behavior)
+## 4. Research (Leadership Dynamics)
 
-**Problem:** How do multiple agents interact? Can we study emergent hierarchies?
-
-ORC provides a framework for multi-agent research.
+**Problem:** You want to watch how leadership moves under different settings.
 
 ### Solution
 
+The standard `Arena` takes any object with `name`, `capabilities`, `domains` and an async
+`process_task`. This example is a simulation with no models: each agent succeeds with its own
+probability, and a `MetricsJudge` scores success.
+
 ```python
 import asyncio
+import random
+
+from dynabots_core import TaskResult
 from orc import Arena, ArenaConfig, MetricsJudge
-from dynabots_core import Agent  # Implement custom agents
 
-class ResearchAgent(Agent):
-    """Custom agent for research."""
-    def __init__(self, name, strategy):
+
+class SimAgent:
+    """Succeeds with probability `skill`."""
+
+    def __init__(self, name, skill):
         self.name = name
-        self.strategy = strategy
+        self.skill = skill
+        self.capabilities = ["research"]
+        self.domains = ["research"]
 
-    async def process_task(self, task, context=None):
-        # Your research logic
-        pass
+    async def process_task(self, task, context):
+        if random.random() < self.skill:
+            return TaskResult.success(task_id=context["task_id"], data="ok")
+        return TaskResult.failure(task_id=context["task_id"], error="missed")
+
 
 async def main():
-    # Create agents with different strategies
+    random.seed(1)
     agents = [
-        ResearchAgent("Aggressive", strategy="always_challenge"),
-        ResearchAgent("Conservative", strategy="reputation_based"),
-        ResearchAgent("Patient", strategy="cooldown"),
-        ResearchAgent("Specialist", strategy="specialist"),
+        SimAgent("Weak", 0.3),
+        SimAgent("Middling", 0.6),
+        SimAgent("Strong", 0.9),
     ]
 
-    judge = MetricsJudge()
     arena = Arena(
         agents=agents,
-        judge=judge,
+        judge=MetricsJudge(),
         config=ArenaConfig(
             challenge_probability=0.5,
+            challenge_cooldown_seconds=0,  # let agents challenge on every task
             max_consecutive_defenses=5,
         ),
     )
 
-    # Run long trial
-    tasks = ["Task A", "Task B", "Task C"] * 100  # 300 tasks
+    for i in range(300):
+        await arena.process("task", domain="research")
+        if i % 100 == 0:
+            print(f"after {i + 1} tasks, leader: {arena.get_warlord('research')}")
 
-    for i, task in enumerate(tasks):
-        result = await arena.process(task)
-
-        # Track over time
-        if i % 30 == 0:
-            for domain in ["research"]:
-                lb = arena.get_leaderboard(domain)
-                print(f"Task {i}: Leaderboard")
-                for entry in lb:
-                    print(f"  {entry['agent']}: rep={entry['reputation']:.2f}")
-
-    # Analyze emergent patterns
-    print("\nFinal Leaderboard:")
+    print("\nFinal leaderboard:")
     for entry in arena.get_leaderboard("research"):
         print(f"{entry['agent']}: {entry['reputation']:.3f} "
               f"(W:{entry['wins']} L:{entry['losses']})")
 
+
 asyncio.run(main())
 ```
 
-### Research Questions
+Questions this setup lets you ask:
 
-- Do aggressive agents succeed or burn out?
-- What strategy wins over time?
-- Does leadership concentration (Zipfian distribution) emerge?
-- How does diversity affect system performance?
-- What causes leadership transitions?
+- How often does leadership change at a given `challenge_probability`?
+- What does forced rotation (`max_consecutive_defenses`) do to the leader's share?
+- How does a challenge strategy such as `ReputationBased` change the number of trials?
 
-### Benefit
+### What you get
 
-- **Novel insights** — Observe multi-agent dynamics
-- **Configurable** — Adjust parameters, re-run, compare
-- **Reproducible** — Same code, different seeds, different outcomes (or same)
-- **Publication-ready** — Clear metrics, leaderboards, verdicts
+- A record per run: `arena.get_trial_history()` has every contested trial with its verdict
+- Repeatable runs when you seed the randomness yourself, as above. The Arena draws challenges
+  with Python's `random`. `MetricsJudge` also scores measured latency, so seed-for-seed runs
+  can still differ in close calls.
 
 ---
 
-## 5. Feature A/B Testing (Agile Decisions)
+## 5. Comparing Two Implementations
 
-**Problem:** We built two versions of a feature. Which is better?
-
-Instead of beta testing with users, pit them against each other in ORC.
+**Problem:** You built two versions of something and want a judge to compare them on the same
+scenarios.
 
 ### Solution
 
 ```python
-# Version A: Current implementation
+from orc import Elder, LLMJudge, TheArena, Warrior
+
 current = Warrior(
     name="FeatureA-Current",
-    llm_client=...,
+    llm_client=llm,  # an LLMProvider, as above
     system_prompt="""Implement the feature using the current approach:
 single database query, real-time updates.""",
     domains=["feature_implementation"],
 )
 
-# Version B: Proposed implementation
 proposed = Warrior(
     name="FeatureB-Proposed",
-    llm_client=...,
+    llm_client=llm,
     system_prompt="""Implement the feature using the proposed approach:
 caching layer, eventual consistency.""",
     domains=["feature_implementation"],
@@ -321,17 +314,16 @@ caching layer, eventual consistency.""",
 
 elder = Elder(judge=LLMJudge(
     llm,
-    criteria=[
-        "Performance",
-        "Maintainability",
-        "User Experience",
-        "Scalability",
-    ],
+    criteria=["Performance", "Maintainability", "User Experience", "Scalability"],
 ))
 
-arena = TheArena(warriors=[current, proposed], elder=elder)
+arena = TheArena(
+    warriors=[current, proposed],
+    elder=elder,
+    challenge_probability=1.0,
+    challenge_cooldown_seconds=0,  # contest every scenario
+)
 
-# Test cases (user scenarios)
 scenarios = [
     "100 concurrent users...",
     "10,000 user dataset...",
@@ -339,53 +331,48 @@ scenarios = [
     "Offline then online scenario...",
 ]
 
+# inside an async function
 for scenario in scenarios:
-    result = await arena.battle(scenario)
+    result = await arena.battle(scenario, domain="feature_implementation")
     print(f"{scenario} -> Winner: {result.winner}")
-
-# Leaderboard tells you which is better overall
-winner = arena.get_leaderboard("feature_implementation")[0]["agent"]
-print(f"Deploy: {winner}")
 ```
 
-### Benefit
+### What you get
 
-- **Quick decisions** — No beta testing, get answer in minutes
-- **Objective comparison** — Judge compares fairly
-- **Cheap** — Running LLM scenarios costs less than beta
-- **Repeatable** — Run again with new scenarios
+- A model's written comparison of two *described* approaches. That is a judgement about text,
+  and it does not measure how either approach performs in use.
+- Each agent can challenge once per `challenge_cooldown_seconds` (300 by default), so with two
+  Warriors only the first one or two tasks are contested. To contest every scenario, pass
+  `challenge_cooldown_seconds=0` to `TheArena`, which forwards extra keyword arguments to
+  `ArenaConfig`.
 
 ---
 
-## Which Use Case Is For You?
+## Which Use Case Fits?
 
-| Use Case | Goal | Tools | Effort |
+| Use Case | Goal | Needs | Effort |
 |----------|------|-------|--------|
-| Model Selection | Find best LLM | Multiple LLM providers + LLMJudge | Low |
-| Prompt Engineering | Find best prompt | One LLM + custom prompts | Low |
-| Agent Routing | Auto-route to best agent | Multi-domain arena | Medium |
-| Research | Study multi-agent dynamics | Custom agents + metrics | High |
-| Feature A/B Testing | Compare implementations | Domain-specific agents | Medium |
+| Model selection | See models on your tasks | Several providers and an `LLMJudge` | Low |
+| Prompt engineering | See prompts on your tasks | One model and prompts | Low |
+| Agent routing | Let a new agent earn a domain | Agents with overlapping domains | Medium |
+| Research | Watch leadership move | Simulated or real agents | Medium |
+| Comparing implementations | Judge two written approaches | Two Warriors and an `LLMJudge` | Low |
 
 ---
 
 ## General Recipe
 
-1. **Identify the competition** — What are you comparing? (Models, prompts, agents, implementations)
-2. **Create Warriors** — One for each option
-3. **Create Elder judge** — Aligned with your evaluation criteria
-4. **Run trials** — On your real tasks/scenarios
-5. **Read leaderboard** — Clear winner emerges
-6. **Deploy or iterate** — Act on the results
+1. **Name the competition**: models, prompts, agents or implementations
+2. **Create a Warrior** (or your own agent class) for each option, all claiming one domain
+3. **Pick a judge** that matches what "better" means for the task
+4. **Run your tasks** with `arena.battle(task, domain=...)`
+5. **Read the leaderboard and the trial history**
+6. **Treat the result as one measurement** and repeat it before you act on it
 
 ---
 
 ## Next Steps
 
-- Pick a use case above
-- Follow the pattern
-- Adapt for your domain
-- See results in minutes
-
-**ORC makes multi-agent competition simple, fast, and objective.**
-
+- [Model Showdown](model-showdown.md): the model comparison in full
+- [Custom Judges](custom-judges.md): decide what "better" means
+- [Challenge Strategies](strategies.md): control when contests happen

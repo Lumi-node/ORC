@@ -1,6 +1,6 @@
 # Installation
 
-Get ORC up and running in minutes.
+Install ORC and check that it imports.
 
 ---
 
@@ -12,21 +12,21 @@ Install ORC from PyPI:
 pip install orc-arena
 ```
 
-This installs the core framework with no LLM dependencies. You can use it with mock agents right away.
+This installs `orc-arena` (import name `orc`) and `dynabots-core`, with no model SDKs. You can use it right away with stand-in agents that call no model.
 
 ---
 
 ## With LLM Providers
 
-ORC works with any LLM provider. Install with provider-specific dependencies:
+The provider classes in `dynabots-core` wrap the OpenAI, Anthropic and Ollama SDKs. Install the extra for the ones you use:
 
-### OpenAI (GPT-4, GPT-3.5, etc.)
+### OpenAI
 
 ```bash
-pip install orc-arena[openai]
+pip install "orc-arena[openai]"
 ```
 
-Requires an OpenAI API key. Set it via environment:
+The OpenAI SDK reads the API key from the environment:
 
 ```bash
 export OPENAI_API_KEY="sk-..."
@@ -35,10 +35,10 @@ export OPENAI_API_KEY="sk-..."
 ### Anthropic (Claude)
 
 ```bash
-pip install orc-arena[anthropic]
+pip install "orc-arena[anthropic]"
 ```
 
-Requires an Anthropic API key:
+The Anthropic SDK reads the API key from the environment:
 
 ```bash
 export ANTHROPIC_API_KEY="sk-ant-..."
@@ -47,22 +47,22 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 ### Ollama (Local Models)
 
 ```bash
-pip install orc-arena[ollama]
+pip install "orc-arena[ollama]"
 ```
 
-Requires Ollama running locally. No API key needed. Download models from [ollama.ai](https://ollama.ai).
+Requires an Ollama server running locally. No API key is needed. Get Ollama from [ollama.ai](https://ollama.ai).
 
 ```bash
-ollama pull qwen2.5:72b  # or any available model
+ollama pull qwen2.5:7b  # or any model your machine can run
 ```
 
 ### All Providers
 
 ```bash
-pip install orc-arena[all]
+pip install "orc-arena[all]"
 ```
 
-Installs support for OpenAI, Anthropic, and Ollama. Pick which ones you use.
+Installs all three SDKs.
 
 ---
 
@@ -74,7 +74,7 @@ Clone the repository and install in editable mode:
 git clone https://github.com/Lumi-node/ORC.git
 cd ORC
 
-pip install -e ".[dev]"  # Installs dev dependencies, tests, examples
+pip install -e ".[dev]"  # adds pytest, pytest-asyncio, ruff and build
 ```
 
 Run tests to verify:
@@ -83,7 +83,7 @@ Run tests to verify:
 pytest tests/ -v
 ```
 
-Run the quick battle example (no LLM needed):
+Run the quick battle example (no model needed):
 
 ```bash
 python examples/quick_battle.py
@@ -93,7 +93,7 @@ python examples/quick_battle.py
 
 ## Verify Installation
 
-Test that ORC is installed and ready:
+Check that ORC imports:
 
 ```bash
 python -c "from orc import Arena, Warrior, Elder; print('Ready for battle')"
@@ -109,7 +109,7 @@ Ready for battle
 
 ## Docker
 
-ORC includes a Dockerfile. Build and run:
+The repository has a Dockerfile that installs ORC with the dev extra and runs `examples/quick_battle.py`. Build and run:
 
 ```bash
 docker build -t orc .
@@ -132,4 +132,4 @@ python --version
 
 - **[Quick Start](quick-start.md)** — Run your first battle
 - **[Core Concepts](concepts.md)** — Understand Warriors, Elders, and The Arena
-- **[Model Showdown](../guides/model-showdown.md)** — Compare LLMs head-to-head
+- **[Model Showdown](../guides/model-showdown.md)** — Compare models head-to-head

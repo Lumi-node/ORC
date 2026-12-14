@@ -15,11 +15,13 @@ class Warrior:
     """A Warrior is an agent that fights in The Arena.
 
     The wrapper is ORC-themed, but the arguments are standard AI concepts.
+    Pass an LLMProvider as ``llm_client`` to call a real model. A plain string
+    makes a stand-in that returns a canned answer and calls no model.
 
     Example:
         grog = Warrior(
             name="Grog",
-            llm_client="gpt-4o",           # Standard AI model
+            llm_client="stand-in",         # a string: no model is called
             system_prompt="You are a senior python backend dev...",
             temperature=0.2,
             capabilities=["code_review", "debugging"],

@@ -1,36 +1,36 @@
 # Model Showdown
 
-A practical guide: **Compare LLM models head-to-head using ORC.**
+Compare models head-to-head on your own tasks with ORC.
 
-This is the killer use case. You have multiple models (GPT-4o, Claude, local Ollama). Which performs best on YOUR tasks?
-
-ORC provides the answer: Run them in competition on real tasks, let an Elder judge, and get a leaderboard.
+You have several models, such as a hosted one and some local ones, and want to know which
+does best on the tasks you really send. Put each in a Warrior, let an Elder judge, and read the
+leaderboard.
 
 ---
 
 ## Setup: Three Warriors, Three Models
 
-We'll compare three models on data analysis tasks:
+This compares three models on data analysis tasks. It needs an OpenAI key, an Anthropic key
+and a running Ollama server, and installs with `pip install "orc-arena[all]"`.
 
 ```python
 import asyncio
-from orc import TheArena, Warrior, Elder
-from orc.judges import LLMJudge
-from dynabots_core.providers import (
-    OllamaProvider,
-    OpenAIProvider,
-    AnthropicProvider,
-)
+
+from anthropic import AsyncAnthropic
+from openai import AsyncOpenAI
+
+from dynabots_core.providers import AnthropicProvider, OllamaProvider, OpenAIProvider
+from orc import Elder, LLMJudge, TheArena, Warrior
+
 
 async def main():
-    # Create an LLM for the judge itself
-    # Use a high-quality judge model
+    # A model for the judge itself
     judge_llm = OllamaProvider(model="qwen2.5:72b")
 
-    # Create Warriors, each using a different model
+    # Warriors, each using a different model
     gpt4_warrior = Warrior(
         name="GPT-4o",
-        llm_client=OpenAIProvider(model="gpt-4o"),
+        llm_client=OpenAIProvider(AsyncOpenAI(), model="gpt-4o"),
         system_prompt="""You are an expert data analyst.
 Analyze the provided data thoroughly. Provide insights,
 identify patterns, and recommend actions. Be concise but thorough.""",
@@ -39,7 +39,7 @@ identify patterns, and recommend actions. Be concise but thorough.""",
 
     claude_warrior = Warrior(
         name="Claude",
-        llm_client=AnthropicProvider(model="claude-3-opus-20250219"),
+        llm_client=AnthropicProvider(AsyncAnthropic(), model="claude-opus-5-5"),
         system_prompt="""You are a meticulous data analyst.
 Examine data carefully, look for edge cases, and provide
 comprehensive analysis with clear recommendations.""",
@@ -47,15 +47,15 @@ comprehensive analysis with clear recommendations.""",
     )
 
     ollama_warrior = Warrior(
-        name="Llama-2",
-        llm_client=OllamaProvider(model="llama2:70b"),
+        name="Llama",
+        llm_client=OllamaProvider(model="llama3.1:70b"),
         system_prompt="""You are a data analyst.
 Analyze the data provided and offer insights and recommendations
 based on what you observe.""",
         domains=["data_analysis", "reporting"],
     )
 
-    # Create Elder judge using LLMJudge
+    # Elder judge using an LLMJudge
     elder = Elder(
         judge=LLMJudge(
             llm=judge_llm,
@@ -73,17 +73,16 @@ based on what you observe.""",
     arena = TheArena(
         warriors=[gpt4_warrior, claude_warrior, ollama_warrior],
         elder=elder,
-        challenge_probability=0.9,  # 90% to ensure trials happen
+        challenge_probability=0.9,  # high, so most tasks become trials
     )
 
     print("=" * 70)
     print("MODEL SHOWDOWN: DATA ANALYSIS")
     print("=" * 70)
-    print(f"Competing: GPT-4o vs Claude vs Llama-2")
     print(f"Judge: {judge_llm.model}")
     print()
 
-    # Real data analysis tasks
+    # Data analysis tasks
     tasks = [
         """Analyze this sales data:
         Q1: 50k revenue, 100 customers
@@ -112,7 +111,7 @@ based on what you observe.""",
         Feature C: 12% daily active users use it
         Support tickets mention Feature C 60% of the time.
 
-        What does this tell us? What's one hypotheses to test?""",
+        What does this tell us? What's one hypothesis to test?""",
 
         """Revenue per customer (RPC):
         Month 1: $50/customer
@@ -127,20 +126,17 @@ based on what you observe.""",
     for i, task in enumerate(tasks, 1):
         print(f"\n--- TASK {i} ---")
         print(task[:100] + "...")
-        result = await arena.battle(task)
+        result = await arena.battle(task, domain="data_analysis")
         print(f"Winner: {result.winner}")
         if result.was_challenged and result.verdict:
-            # Show first 200 chars of verdict
-            verdict_text = result.verdict.reasoning[:200]
-            print(f"Verdict: {verdict_text}...")
+            print(f"Verdict: {result.verdict.reasoning[:200]}...")
 
-    # Show final leaderboard
+    # Final leaderboard
     print("\n" + "=" * 70)
     print("FINAL LEADERBOARD")
     print("=" * 70)
 
-    leaderboard = arena.get_leaderboard("data_analysis")
-    for i, entry in enumerate(leaderboard, 1):
+    for i, entry in enumerate(arena.get_leaderboard("data_analysis"), 1):
         crown = " CHAMPION" if entry["is_warlord"] else ""
         print(
             f"{i}. {entry['agent']:15s} "
@@ -148,124 +144,103 @@ based on what you observe.""",
             f"W:{entry['wins']} L:{entry['losses']}{crown}"
         )
 
-    print("\nDone! The best model for your data analysis tasks is clear.")
 
 if __name__ == "__main__":
     asyncio.run(main())
 ```
 
+The first Warrior in the list, GPT-4o, starts as the leader of both domains. Each task becomes a
+trial only when a challenger passes the random draw (90% here) and is out of its 300-second
+cooldown, so with three Warriors and five tasks, some tasks run without a trial.
+
 ---
 
 ## Setup: Local Ollama (No API Keys)
 
-Don't have API keys? Use Ollama for free, local comparison:
+No API keys? Compare local models through Ollama. Install with `pip install "orc-arena[ollama]"`
+and pull the models first:
+
+```bash
+ollama pull qwen2.5:7b
+ollama pull llama3.1:8b
+ollama pull mistral:latest
+```
 
 ```python
 from dynabots_core.providers import OllamaProvider
+from orc import Elder, LLMJudge, TheArena, Warrior
 
-# Download models first:
-# ollama pull qwen2.5:72b
-# ollama pull llama2:70b
-# ollama pull mistral:latest
+judge_llm = OllamaProvider(model="qwen2.5:7b")
 
-judge_llm = OllamaProvider(model="qwen2.5:72b")
-
-# Warriors use different Ollama models
-gpt4_warrior = Warrior(
+qwen = Warrior(
     name="Qwen",
-    llm_client=OllamaProvider(model="qwen2.5:72b"),
+    llm_client=OllamaProvider(model="qwen2.5:7b"),
     system_prompt="You are a data analyst...",
     domains=["data_analysis"],
 )
 
-claude_warrior = Warrior(
+llama = Warrior(
     name="Llama",
-    llm_client=OllamaProvider(model="llama2:70b"),
+    llm_client=OllamaProvider(model="llama3.1:8b"),
     system_prompt="You are a data analyst...",
     domains=["data_analysis"],
 )
 
-mistral_warrior = Warrior(
+mistral = Warrior(
     name="Mistral",
     llm_client=OllamaProvider(model="mistral:latest"),
     system_prompt="You are a data analyst...",
     domains=["data_analysis"],
 )
+
+elder = Elder(judge=LLMJudge(judge_llm, criteria=["accuracy", "clarity"]))
+arena = TheArena(warriors=[qwen, llama, mistral], elder=elder, challenge_probability=0.9)
 ```
+
+The repository also has a ready-made script,
+[`examples/model_showdown.py`](https://github.com/Lumi-node/ORC/blob/main/examples/model_showdown.py).
+It picks up to three of your installed Ollama models, runs them on five coding tasks with an
+`LLMJudge`, and falls back to stand-in Warriors when Ollama is not available.
 
 ---
 
-## Expected Output
+## Reading the Output
 
-```
-======================================================================
-MODEL SHOWDOWN: DATA ANALYSIS
-======================================================================
-Competing: GPT-4o vs Claude vs Llama-2
-Judge: qwen2.5:72b
+The script above prints, for each task, the winner and, when a trial ran, the first 200
+characters of the judge's reasoning. The final leaderboard has one line per Warrior: its
+reputation in the domain, its trial wins and losses, and `CHAMPION` for the current leader.
 
---- TASK 1 ---
-Analyze this sales data...
-Winner: GPT-4o
+What the numbers mean:
 
---- TASK 2 ---
-A/B test results...
-TRIAL: GPT-4o vs Claude
-Verdict: Claude's analysis is more thorough, but GPT-4o's...
-Winner: Claude
-
---- TASK 3 ---
-Customer churn analysis...
-Winner: Claude
-
---- TASK 4 ---
-Product usage patterns...
-Winner: GPT-4o
-
---- TASK 5 ---
-Revenue per customer...
-TRIAL: Claude vs Llama-2
-Winner: Claude
-
-======================================================================
-FINAL LEADERBOARD
-======================================================================
-1. Claude          Rep: 0.890  W:4 L:1 CHAMPION
-2. GPT-4o          Rep: 0.810  W:3 L:2
-3. Llama-2         Rep: 0.620  W:0 L:5
-
-Done! The best model for your data analysis tasks is clear.
-```
-
----
-
-## What This Tells You
-
-The leaderboard shows:
-
-- **Claude** is the best data analyst for your tasks (rep 0.890, 4 wins)
-- **GPT-4o** is solid but slightly weaker (rep 0.810, 3 wins)
-- **Llama-2** struggles on this domain (rep 0.620, 0 wins)
-
-**You can use this to:**
-
-1. **Pick a default model** — Deploy Claude as your data analyst
-2. **Optimize cost** — GPT-4o is cheaper; maybe it's "good enough"?
-3. **Route intelligently** — Send complex analysis to Claude, simple stuff to GPT-4o
-4. **Test improvements** — Add a Warrior with a new system prompt, see if it ranks higher
-5. **Evaluate new models** — New model released? Drop it in, run the showdown, see where it ranks
+- **Wins and losses count trials only.** A task that drew no challenge is handled by the leader
+  alone and scores nothing.
+- **Reputation** starts at 0.5. A challenger's win moves it by 0.1 and a defence by 0.05, so a
+  short run mostly shows who was drawn to challenge.
+- **The judge is one model's opinion.** The leader's answer is always shown first, as
+  Submission A, and the judge may favour one position. Nothing in the repository measures how
+  well an `LLMJudge` agrees with a person or a benchmark.
+- **A few tasks are an anecdote.** Use many tasks of the kind you care about before you act on
+  the result.
 
 ---
 
 ## Comparing Prompts
 
-**Same model, different system prompts:**
+The same model with different system prompts. This assumes the
+`elder` from above:
 
 ```python
+from openai import AsyncOpenAI
+
+from dynabots_core.providers import OpenAIProvider
+from orc import TheArena, Warrior
+
+llm = OpenAIProvider(AsyncOpenAI(), model="gpt-4o")
+
 # Analytical prompt
 analyst = Warrior(
     name="Analyst-Prompt",
-    llm_client=OpenAIProvider(model="gpt-4o"),
+    llm_client=llm,
     system_prompt="""You are a data analyst.
 Focus on numbers, trends, and statistical significance.
 Be precise and avoid speculation.""",
@@ -275,7 +250,7 @@ Be precise and avoid speculation.""",
 # Strategic prompt
 strategist = Warrior(
     name="Strategist-Prompt",
-    llm_client=OpenAIProvider(model="gpt-4o"),
+    llm_client=llm,
     system_prompt="""You are a business strategist.
 Analyze data for strategic insights and recommendations.
 Think about competitive advantage and market dynamics.""",
@@ -285,7 +260,7 @@ Think about competitive advantage and market dynamics.""",
 # Creative prompt
 creative = Warrior(
     name="Creative-Prompt",
-    llm_client=OpenAIProvider(model="gpt-4o"),
+    llm_client=llm,
     system_prompt="""You are a creative data storyteller.
 Find compelling narratives in the data. Make insights memorable.
 Use metaphors and examples to explain findings.""",
@@ -298,35 +273,28 @@ arena = TheArena(
     challenge_probability=0.9,
 )
 
-# Run tasks... which prompt wins?
+# Run tasks with arena.battle(task, domain="data_analysis"), then read
+# arena.get_leaderboard("data_analysis")
 ```
 
-Now you know: **Which system prompt performs best on YOUR tasks?**
+---
+
+## Notes
+
+1. **Your own tasks.** The contest uses the tasks you send, so the result says something about
+   those tasks and nothing about benchmarks.
+2. **Cost.** A trial runs the task twice, plus one judge call. Cost is not tracked: the Arena
+   passes no cost to the judge.
+3. **Iterating.** Adding a Warrior with a new model or prompt and running the tasks again shows
+   where it lands.
+4. **Routing.** The domain leaders can be read from `arena.get_warlord(domain)` and used to
+   choose a model, if you decide that the leaderboard is evidence enough.
 
 ---
 
-## Key Insights
+## Custom Judge Criteria
 
-**ORC is perfect for model/prompt selection because:**
-
-1. **Real tasks** — Evaluate on your actual use cases, not benchmarks
-2. **Objective judging** — Elder compares fairly using consistent criteria
-3. **Leaderboard** — Clear winner(s) emerge over multiple trials
-4. **Cost tracking** — Note which model costs less (if relevant)
-5. **Iteration** — Add new prompts/models, run again, see improvement
-
-**Next steps:**
-
-- Run a showdown on your specific tasks
-- Deploy the winner (or top 2) in production
-- Periodically re-run with new models/prompts to stay competitive
-- Use reputation scores to auto-route tasks (best agent handles each domain)
-
----
-
-## Advanced: Custom Judge Criteria
-
-For your domain-specific evaluation:
+For domain-specific evaluation:
 
 ```python
 elder = Elder(
@@ -339,15 +307,13 @@ elder = Elder(
             "depth - Does it go beyond surface-level observations?",
             "risk_awareness - Does it identify potential pitfalls or risks?",
         ],
-        system_prompt="""You are an expert evaluator of data analysis work.
-Assess each submission across multiple dimensions.
-Be fair and detailed in your evaluation.
-Provide scores (0.0-1.0) for each criterion.""",
     )
 )
 ```
 
-The judge will now evaluate based on YOUR criteria.
+The criteria are listed in the judge's prompt. `LLMJudge` also takes a `system_prompt=` that
+replaces the default one; a replacement must still ask for the JSON reply the judge parses (see
+[Custom Judges](custom-judges.md)).
 
 ---
 

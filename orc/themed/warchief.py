@@ -1,8 +1,9 @@
 """
 Warchief - The victorious Warrior granted command.
 
-A Warchief represents the winning agent after a trial. It can delegate
-sub-tasks to defeated warriors (subordinates).
+A Warchief represents the leader of a domain, as returned by
+TheArena.get_warchief(). It keeps a list of subordinates that your own code
+adds with command(); the Arena does not fill it or send work to it.
 """
 
 from typing import TYPE_CHECKING, List
@@ -14,8 +15,7 @@ if TYPE_CHECKING:
 class Warchief:
     """The victorious Warrior, granted command.
 
-    After winning a trial, the Warchief can delegate sub-tasks
-    to the defeated Warriors.
+    The Warchief holds a list of Warriors added with command().
 
     Example:
         warchief = Warchief(

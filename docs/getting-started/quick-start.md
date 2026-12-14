@@ -1,169 +1,75 @@
 # Quick Start
 
-Get your first battle running in 5 minutes. No external LLMs needed.
+Run your first battle in five minutes. No model and no API key are needed.
 
 ---
 
 ## Step 1: Create Your First Warriors
 
-A **Warrior** is an AI agent. It has a name, an LLM client, a system prompt, and domains it claims expertise in.
-
-Create a file called `battle.py`:
+A **Warrior** is an agent. It has a name, a model client, a system prompt, and the domains it
+claims.
 
 ```python
-import asyncio
-from orc import Warrior, Elder, TheArena
-from orc.judges import MetricsJudge
+from orc import Warrior
 
-# Create first warrior
 grok = Warrior(
     name="Grok",
-    llm_client="mock",  # Mock mode: simulates variable performance
+    llm_client="stand-in",  # a string gives a stand-in: no model is called
     system_prompt="You are a powerful orc warrior with combat expertise.",
     capabilities=["melee_combat", "strategy", "leadership"],
     domains=["combat", "strategy"],  # Grok claims these domains
 )
-
-# Create second warrior (overlapping domains triggers challenges!)
-thrall = Warrior(
-    name="Thrall",
-    llm_client="mock",
-    system_prompt="You are a wise shaman with magical abilities.",
-    capabilities=["magic", "healing", "combat_magic"],
-    domains=["combat", "magic"],  # Thrall also claims "combat"
-)
-
-# Create third warrior
-sylvanas = Warrior(
-    name="Sylvanas",
-    llm_client="mock",
-    system_prompt="You are a cunning dark ranger with stealth tactics.",
-    capabilities=["archery", "dark_magic", "tactics"],
-    domains=["combat", "magic", "strategy"],  # Overlaps with everyone
-)
-
-warriors = [grok, thrall, sylvanas]
 ```
 
 **Key points:**
 
-- `llm_client="mock"` uses mock agents (no API keys needed for testing)
-- `domains` are what the warrior claims expertise in
-- Overlapping domains trigger challenges (this is how trials happen!)
-- `capabilities` describe what the warrior can do (for evaluation)
+- A string for `llm_client` makes a stand-in Warrior. It returns a success after a random 50 to
+  500 ms and calls no model. To use a real model, pass an `LLMProvider` object instead (see
+  [Model Showdown](../guides/model-showdown.md)).
+- `domains` are the kinds of task the Warrior claims. Two Warriors that claim the same domain
+  can challenge each other there. That is how trials happen.
+- `capabilities` are labels. If a Warrior has no `domains`, the Arena uses its capabilities as
+  domains. When you do not name a domain for a task, the Arena also looks for capability names
+  in the task text.
 
 ---
 
-## Step 2: Create an Elder Judge
+## Step 2: Create an Elder
 
-An **Elder** evaluates battles and declares winners.
-
-Add to `battle.py`:
+An **Elder** judges each contest. `Elder(judge=MetricsJudge())` scores with numbers only, so it
+needs no model.
 
 ```python
-# Create an Elder with MetricsJudge (no LLM needed)
-elder = Elder(
-    judge=MetricsJudge(
-        weights={
-            "accuracy": 0.5,
-            "speed": 0.3,
-            "clarity": 0.2,
-        }
-    )
-)
+from orc import Elder, MetricsJudge
+
+elder = Elder(judge=MetricsJudge())
 ```
 
 **Judge types:**
 
-- `MetricsJudge` — Evaluates using metrics (speed, accuracy, etc.) — no LLM needed
-- `LLMJudge` — Uses an LLM to evaluate (requires OpenAI, Anthropic, or Ollama)
-- `ConsensusJudge` — Combines multiple judges and votes
-
-For quick testing, use `MetricsJudge`. For production, use `LLMJudge` with your preferred LLM provider.
+- `MetricsJudge`: weighted sum of accuracy, speed and cost; no model needed
+- `LLMJudge`: asks a model which result is better (needs a provider such as Ollama, OpenAI or Anthropic)
+- `ConsensusJudge`: runs several judges and takes a vote
 
 ---
 
 ## Step 3: Enter The Arena
 
-**TheArena** is the orchestration engine where warriors compete.
+`TheArena` runs the tasks. Pass the domain of each task with `domain=`.
 
-Add to `battle.py`:
-
-```python
-async def main():
-    # Create The Arena
-    arena = TheArena(
-        warriors=warriors,
-        elder=elder,
-        challenge_probability=0.8,  # 80% chance of challenge on domain overlap
-    )
-
-    # Define some battles
-    battles = [
-        "Lead the charge against the enemy fortress",
-        "Cast a devastating spell on the battlefield",
-        "Plan the siege of the northern stronghold",
-        "Defend the war camp from a surprise attack",
-        "Duel the enemy champion in single combat",
-    ]
-
-    # Run each battle
-    for battle_task in battles:
-        print(f"\n--- CHALLENGE: {battle_task} ---")
-        result = await arena.battle(battle_task)
-        print(f"Winner: {result.winner}")
-
-        if result.was_challenged and result.verdict:
-            print(f"Verdict: {result.verdict.reasoning[:100]}...")
-
-if __name__ == "__main__":
-    asyncio.run(main())
-```
-
----
-
-## Step 4: Check the Leaderboard
-
-After battles, see who dominates each domain:
-
-```python
-async def main():
-    # ... [previous code] ...
-
-    # After battles, check the leaderboard
-    print("\n" + "=" * 60)
-    print("FINAL STANDINGS")
-    print("=" * 60)
-
-    for domain in ["combat", "magic", "strategy"]:
-        leaderboard = arena.get_leaderboard(domain)
-        if leaderboard:
-            print(f"\n{domain.upper()} DOMAIN:")
-            for i, entry in enumerate(leaderboard):
-                crown = " [WARCHIEF]" if entry["is_warlord"] else ""
-                print(
-                    f"  {i+1}. {entry['agent']:12s} "
-                    f"Rep: {entry['reputation']:.2f}  "
-                    f"W:{entry['wins']} L:{entry['losses']}{crown}"
-                )
-```
-
----
-
-## Complete Example
-
-Here's the full `battle.py`:
+The complete `battle.py`:
 
 ```python
 import asyncio
-from orc import Warrior, Elder, TheArena
-from orc.judges import MetricsJudge
+
+from orc import Elder, MetricsJudge, TheArena, Warrior
+
 
 async def main():
-    # Create Warriors
+    # Create Warriors. A string for llm_client makes a stand-in that calls no model.
     grok = Warrior(
         name="Grok",
-        llm_client="mock",
+        llm_client="stand-in",
         system_prompt="You are a powerful orc warrior with combat expertise.",
         capabilities=["melee_combat", "strategy", "leadership"],
         domains=["combat", "strategy"],
@@ -171,7 +77,7 @@ async def main():
 
     thrall = Warrior(
         name="Thrall",
-        llm_client="mock",
+        llm_client="stand-in",
         system_prompt="You are a wise shaman with magical abilities.",
         capabilities=["magic", "healing", "combat_magic"],
         domains=["combat", "magic"],
@@ -179,13 +85,13 @@ async def main():
 
     sylvanas = Warrior(
         name="Sylvanas",
-        llm_client="mock",
+        llm_client="stand-in",
         system_prompt="You are a cunning dark ranger with stealth tactics.",
         capabilities=["archery", "dark_magic", "tactics"],
         domains=["combat", "magic", "strategy"],
     )
 
-    # Create Elder judge
+    # The Elder judges with numbers only, so no model is needed.
     elder = Elder(judge=MetricsJudge())
 
     # Enter The Arena
@@ -195,108 +101,179 @@ async def main():
         challenge_probability=0.8,
     )
 
-    # Run battles
-    print("=" * 60)
-    print("WELCOME TO THE ARENA")
-    print("=" * 60)
-
     battles = [
-        "Lead the charge against the enemy fortress",
-        "Cast a devastating spell on the battlefield",
-        "Plan the siege of the northern stronghold",
-        "Defend the war camp from a surprise attack",
-        "Duel the enemy champion in single combat",
+        ("Lead the charge against the enemy fortress", "combat"),
+        ("Cast a devastating spell on the battlefield", "magic"),
+        ("Plan the siege of the northern stronghold", "strategy"),
+        ("Defend the war camp from a surprise attack", "combat"),
+        ("Duel the enemy champion in single combat", "combat"),
     ]
 
-    for battle_task in battles:
-        print(f"\n--- CHALLENGE: {battle_task} ---")
-        result = await arena.battle(battle_task)
-        print(f"Victor: {result.winner}")
+    for task, domain in battles:
+        print(f"\n--- {task} ({domain}) ---")
+        result = await arena.battle(task, domain=domain)
+        print(f"Victor: {result.winner} (trial: {result.was_challenged})")
 
-    # Show final standings
-    print("\n" + "=" * 60)
-    print("FINAL STANDINGS")
-    print("=" * 60)
-
+    print("\nFINAL STANDINGS")
     for domain in ["combat", "magic", "strategy"]:
-        leaderboard = arena.get_leaderboard(domain)
-        if leaderboard:
-            print(f"\n{domain.upper()} DOMAIN:")
-            for i, entry in enumerate(leaderboard):
-                crown = " [WARCHIEF]" if entry["is_warlord"] else ""
-                print(
-                    f"  {i+1}. {entry['agent']:12s} "
-                    f"Rep: {entry['reputation']:.2f}  "
-                    f"W:{entry['wins']} L:{entry['losses']}{crown}"
-                )
+        print(f"\n{domain.upper()}:")
+        for i, entry in enumerate(arena.get_leaderboard(domain), 1):
+            crown = " [WARCHIEF]" if entry["is_warlord"] else ""
+            print(
+                f"  {i}. {entry['agent']:10s} "
+                f"Rep: {entry['reputation']:.2f}  "
+                f"W:{entry['wins']} L:{entry['losses']}{crown}"
+            )
 
-    print("\nBattle complete!")
 
-if __name__ == "__main__":
-    asyncio.run(main())
+asyncio.run(main())
 ```
 
----
-
-## Run It
+Run it:
 
 ```bash
 python battle.py
 ```
 
-Expected output:
+A run prints this (the order of challengers varies from run to run, because challenges are
+drawn at random):
 
-```
-============================================================
-WELCOME TO THE ARENA
-============================================================
+```text
+--- Lead the charge against the enemy fortress (combat) ---
 
---- CHALLENGE: Lead the charge against the enemy fortress ---
-Victor: Grok
+⚔️ CHALLENGE: Thrall challenges Grok for the 'combat' domain!
+  ⚖️ The Elder declares a TIE — Warchief retains the throne!
+Victor: Grok (trial: True)
 
---- CHALLENGE: Cast a devastating spell on the battlefield ---
-Victor: Thrall
+--- Cast a devastating spell on the battlefield (magic) ---
 
---- CHALLENGE: Plan the siege of the northern stronghold ---
-Victor: Sylvanas
+⚔️ CHALLENGE: Sylvanas challenges Thrall for the 'magic' domain!
+  ⚖️ The Elder declares a TIE — Warchief retains the throne!
+Victor: Thrall (trial: True)
 
-============================================================
+--- Plan the siege of the northern stronghold (strategy) ---
+
+⚔️ CHALLENGE: Sylvanas challenges Grok for the 'strategy' domain!
+  ⚖️ The Elder declares a TIE — Warchief retains the throne!
+Victor: Grok (trial: True)
+
+--- Defend the war camp from a surprise attack (combat) ---
+
+⚔️ CHALLENGE: Sylvanas challenges Grok for the 'combat' domain!
+  ⚖️ The Elder declares a TIE — Warchief retains the throne!
+Victor: Grok (trial: True)
+
+--- Duel the enemy champion in single combat (combat) ---
+Victor: Grok (trial: False)
+
 FINAL STANDINGS
-============================================================
 
-COMBAT DOMAIN:
-  1. Sylvanas      Rep: 0.95   W:3 L:1 [WARCHIEF]
-  2. Grok          Rep: 0.72   W:2 L:2
-  3. Thrall        Rep: 0.68   W:1 L:3
+COMBAT:
+  1. Grok       Rep: 0.60  W:2 L:0 [WARCHIEF]
+  2. Thrall     Rep: 0.45  W:0 L:1
+  3. Sylvanas   Rep: 0.45  W:0 L:1
 
-MAGIC DOMAIN:
-  1. Sylvanas      Rep: 0.92   W:2 L:0 [WARCHIEF]
-  2. Thrall        Rep: 0.70   W:1 L:1
+MAGIC:
+  1. Thrall     Rep: 0.55  W:1 L:0 [WARCHIEF]
+  2. Sylvanas   Rep: 0.45  W:0 L:1
 
-STRATEGY DOMAIN:
-  1. Sylvanas      Rep: 0.90   W:2 L:0 [WARCHIEF]
-  2. Grok          Rep: 0.68   W:1 L:1
-
-Battle complete!
+STRATEGY:
+  1. Grok       Rep: 0.55  W:1 L:0 [WARCHIEF]
+  2. Sylvanas   Rep: 0.45  W:0 L:1
 ```
 
 ---
 
 ## What Just Happened?
 
-1. **Grok** claimed "combat" and "strategy" domains
-2. **Thrall** claimed "combat" and "magic" domains
-3. **Sylvanas** claimed all three (overlapping with everyone)
-4. On each task, overlapping Warriors competed
-5. The **Elder** judged quality based on metrics
-6. **Warchiefs** (domain leaders) emerged
-7. **Reputation** scores track performance
+1. Each Warrior claimed domains. For every domain, the first Warrior in the list that claims it
+   became its Warchief: Grok for `combat` and `strategy`, Thrall for `magic`.
+2. On a task, a Warrior that claims the domain may challenge. The chance is
+   `challenge_probability` (0.8 here), and the last task drew no challenge.
+3. In a trial both Warriors ran the task and the Elder scored them. Stand-ins both succeed, and
+   their speeds differ by too little to matter, so every verdict was a **tie**.
+4. A tie keeps the Warchief, and it still counts as a defence: the defender gains 0.05
+   reputation and the challenger loses 0.05.
+5. Nobody lost a domain, because stand-ins cannot tell the Elder anything to choose by.
+
+---
+
+## Step 4: Agents That Differ
+
+For a contest to change anything, the two attempts have to differ. This example uses two
+agent classes of your own, one that always fails and one that always succeeds. The standard
+`Arena` takes any object with `name`, `capabilities` and `process_task`.
+
+```python
+import asyncio
+
+from dynabots_core import TaskResult
+from orc import Arena, ArenaConfig, MetricsJudge
+
+
+class StubAgent:
+    """Stands in for a real agent: it always succeeds, or always fails."""
+
+    def __init__(self, name, works):
+        self.name = name
+        self.works = works
+        self.capabilities = ["sql"]
+        self.domains = ["database"]  # both agents claim the same domain
+
+    async def process_task(self, task, context):
+        if self.works:
+            return TaskResult.success(task_id=context["task_id"], data=f"{self.name}: done")
+        return TaskResult.failure(task_id=context["task_id"], error="query failed")
+
+
+arena = Arena(
+    agents=[
+        StubAgent("Grog the Sloppy", works=False),
+        StubAgent("Thrall the Careful", works=True),
+    ],
+    judge=MetricsJudge(),  # scores success, speed and cost; success weighs most
+    config=ArenaConfig(challenge_probability=1.0),  # challenge whenever allowed
+    on_challenge=lambda leader, challenger, domain: print(f"  {challenger} challenges {leader}"),
+    on_succession=lambda old, new, domain: print(f"  {new} now leads '{domain}'"),
+)
+
+
+async def main():
+    print("leader at start:", arena.get_warlord("database"))
+    for task in ["Add an index", "Fix the slow query", "Archive old rows"]:
+        print(task)
+        result = await arena.process(task, domain="database")
+        print(f"  handled by {result.winner}, trial: {result.was_challenged}")
+
+
+asyncio.run(main())
+```
+
+It prints:
+
+```text
+leader at start: Grog the Sloppy
+Add an index
+  Thrall the Careful challenges Grog the Sloppy
+  Thrall the Careful now leads 'database'
+  handled by Thrall the Careful, trial: True
+Fix the slow query
+  Grog the Sloppy challenges Thrall the Careful
+  handled by Thrall the Careful, trial: True
+Archive old rows
+  handled by Thrall the Careful, trial: False
+```
+
+On the first task Thrall challenges and the judge scores his success above Grog's failure, so
+Thrall takes over. On the second, Grog challenges back and loses. On the third, Grog is still in
+the 300-second cooldown that follows a challenge, so nobody challenges and Thrall handles the
+task alone.
 
 ---
 
 ## Next Steps
 
-- **[Core Concepts](concepts.md)** — Understand the architecture in depth
-- **[Model Showdown](../guides/model-showdown.md)** — Compare real LLMs (GPT-4, Claude, Ollama)
-- **[Custom Judges](../guides/custom-judges.md)** — Build your own evaluation logic
-- **[Challenge Strategies](../guides/strategies.md)** — Control when warriors challenge for leadership
+- **[Core Concepts](concepts.md)**: the rules of the Arena in detail
+- **[Model Showdown](../guides/model-showdown.md)**: compare real models
+- **[Custom Judges](../guides/custom-judges.md)**: build your own evaluation logic
+- **[Challenge Strategies](../guides/strategies.md)**: control when Warriors challenge

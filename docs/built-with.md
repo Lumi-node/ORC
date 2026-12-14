@@ -1,44 +1,41 @@
 # Built With
 
-ORC stands on the shoulders of giants.
+ORC is built on one package of shared interfaces.
 
 ---
 
 ## dynabots-core
 
-ORC is powered by **[dynabots-core](https://github.com/Lumi-node/Dynabots-core)**, a zero-dependency protocol foundation for multi-agent systems.
+ORC imports its agent, judge, provider and result types from
+**[dynabots-core](https://github.com/Lumi-node/Dynabots-core)**, a small package of shared
+primitives for the DynaBots family of orchestration frameworks. `pip install orc-arena` installs
+it alongside ORC.
 
-### What is dynabots-core?
+### What dynabots-core provides
 
-`dynabots-core` provides:
+- **Agent protocol:** the interface an agent has to satisfy (`name`, `capabilities`, `process_task`)
+- **Judge protocol:** `evaluate(task, submissions)` returning a `Verdict`, plus the `Submission` type
+- **LLMProvider protocol:** one interface over models, with provider classes for OpenAI,
+  Anthropic and Ollama
+- **TaskResult:** the outcome of a task (success, failure, no action, partial, skipped)
+- **Storage protocols:** among them `ReputationStore`, which the Arena can write reputation to
 
-- **Agent Protocol** — Standard interface for AI agents
-- **Judge Protocol** — Evaluation and decision-making
-- **LLMProvider Protocol** — Unified LLM access (OpenAI, Anthropic, Ollama, etc.)
-- **TaskResult Protocol** — Structured execution outcomes
-- **Storage Protocol** — Reputation tracking
+The OpenAI, Anthropic and Ollama SDKs are optional extras of `orc-arena` (`[openai]`,
+`[anthropic]`, `[ollama]`), not requirements.
 
-### Why Protocols?
+### Why protocols?
 
-Protocols ensure compatibility without dependencies. ORC builds competitive orchestration ON TOP of these protocols, but doesn't dictate their implementation.
+ORC asks only that an object has the right methods. Your own agent class, judge or provider
+works as long as it matches.
 
-**Want to use ORC with a custom agent?** Implement the Agent protocol. Done.
+**Want to use ORC with a custom agent?** Give it `name`, `capabilities` and an async
+`process_task`. **Want a custom judge?** Give it an async `evaluate`. ORC does not check
+anything else.
 
-**Want to add a custom judge?** Implement the Judge protocol. ORC will use it.
+### This repository's copy
 
----
-
-## The Dynabots Family
-
-ORC is the first in a family of orchestration frameworks, each exploring different paradigms for coordinating AI agents:
-
-- **ORC** (Orchestration by Ruthless Competition) — Competitive leadership
-- **SAO** (Strategic Autonomous Orchestration) — Hierarchical with authority
-- **HIVE** (Highly Integrated Virtualized Ensemble) — Collective consensus
-- **FORGE** (Federated Orchestration for Resilience and Growth) — Distributed networks
-- **HEIST** (Hierarchical Execution with Intelligent Specialization and Teams) — Team-based coordination
-
-All built on `dynabots-core` protocols. Pick the paradigm that fits your use case.
+This repository also keeps a `dynabots_core/` folder: a copy of the package. It is not part of
+the `orc-arena` wheel, which depends on the `dynabots-core` release on PyPI.
 
 ---
 
@@ -53,16 +50,7 @@ All built on `dynabots-core` protocols. Pick the paradigm that fits your use cas
 
 ## Open Source
 
-ORC is open source under **Apache 2.0**. Use it freely. Contribute improvements. Build with it.
-
----
-
-## Community
-
-Join the Dynabots community:
-
-- GitHub Issues — Report bugs, request features
-- GitHub Discussions — Ask questions, share ideas
-- Contribute — Pull requests welcome
+ORC is open source under **Apache 2.0**. Issues and pull requests are welcome on
+[GitHub](https://github.com/Lumi-node/ORC).
 
 The horde grows stronger together.

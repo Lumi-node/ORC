@@ -1,89 +1,80 @@
 # Custom Judges
 
-Learn how to evaluate submissions your way: using metrics, LLMs, consensus, or custom logic.
+How the Elder decides who wins a trial: with numbers, with a model, by vote, or with logic you write.
 
 ---
 
 ## Judge Types
 
-ORC provides three built-in judges. Pick the one that fits your evaluation criteria.
+ORC has three judges. A judge receives the task and the attempts (each a `Submission` with the
+agent's name, its `TaskResult`, the time it took and an optional cost) and returns a `Verdict`
+with a winner, or `"tie"`, the reasoning and per-agent scores.
 
 ---
 
-## 1. MetricsJudge (Numeric Evaluation)
+## 1. MetricsJudge (numbers, no model)
 
-Evaluate based on measurable metrics. No LLM needed, deterministic results.
+`MetricsJudge` scores each attempt on three terms and adds them with weights:
 
-### Simple Metrics
+| Term | Score |
+|------|-------|
+| `accuracy` | 1 for a successful `TaskResult`, 0 for a failed one. With an `accuracy_checker`, whatever it returns (0 to 1) |
+| `latency` | 1 for instant, falling to 0 at `latency_threshold_ms` (default 5000) |
+| `cost` | 1 for free, falling to 0 at `cost_threshold` (default 0.10). The Arena records no cost, so both agents get 0.5 |
 
 ```python
-from orc.judges import MetricsJudge
-from orc import Elder
+from orc import Elder, MetricsJudge
 
-# Evaluate on speed and accuracy
-judge = MetricsJudge(weights={
-    "speed": 0.6,      # 60% weight on speed (lower is better)
-    "accuracy": 0.4,   # 40% weight on accuracy (higher is better)
-})
+# Default weights: accuracy 0.5, latency 0.3, cost 0.2
+judge = MetricsJudge()
+
+# Care mostly about speed
+judge = MetricsJudge(weights={"accuracy": 0.3, "latency": 0.7})
 
 elder = Elder(judge=judge)
 ```
 
-### Multiple Metrics
+Only the keys `accuracy`, `latency` and `cost` are read. Any other key in `weights` adds
+nothing to the score. Scores less than 0.05 apart are a tie, and a tie keeps the leader.
+
+### Checking accuracy yourself
+
+Pass `accuracy_checker`, an async function that takes the task and the `TaskResult` and returns
+a number from 0 to 1:
 
 ```python
-judge = MetricsJudge(weights={
-    "response_time_ms": 0.3,  # Faster is better
-    "token_count": 0.1,        # Shorter is better
-    "accuracy_score": 0.4,     # Higher is better
-    "cost_cents": 0.2,         # Lower is better
-})
+from orc import MetricsJudge
+
+
+async def mentions_index(task, result):
+    """Full marks if the answer mentions an index."""
+    text = str(result.data or "")
+    return 1.0 if "index" in text.lower() else 0.0
+
+
+judge = MetricsJudge(accuracy_checker=mentions_index)
 ```
 
-### How It Works
+The checker is the place to put what "correct" means for your tasks: run the code, compare
+with a known answer, validate a format.
 
-When a trial executes:
+### Good for
 
-1. Each warrior's `TaskResult` contains `data` dict
-2. MetricsJudge looks for metric keys in the data
-3. Weighs them according to the config
-4. Declares a winner
-
-**Ensure your TaskResult includes metrics:**
-
-```python
-TaskResult.success(
-    task_id="task_123",
-    data={
-        "response": "Analysis complete",
-        "response_time_ms": 234,
-        "token_count": 512,
-        "accuracy_score": 0.95,
-        "cost_cents": 1.50,
-    }
-)
-```
-
-### Use Case
-
-- **Testing/Development** — No external LLM, fast evaluation
-- **Deterministic criteria** — Speed, token count, cost
-- **Automated evaluation** — Pure metrics, no subjectivity
+- Tests and local runs: no model, nothing to pay for
+- Criteria you can compute
+- Latency is measured, so two runs of the same agents can differ slightly
 
 ---
 
-## 2. LLMJudge (AI Evaluation)
+## 2. LLMJudge (a model scores)
 
-Use an LLM (OpenAI, Anthropic, Ollama) as the judge. Evaluates quality, correctness, creativity, etc.
-
-### Basic Setup
+`LLMJudge` shows both results to a model and asks which is better against your criteria.
 
 ```python
-from orc.judges import LLMJudge
-from orc import Elder
 from dynabots_core.providers import OllamaProvider
+from orc import Elder, LLMJudge
 
-llm = OllamaProvider(model="qwen2.5:72b")
+llm = OllamaProvider(model="qwen2.5:7b")  # needs the ollama extra and a running server
 
 judge = LLMJudge(
     llm=llm,
@@ -93,7 +84,7 @@ judge = LLMJudge(
 elder = Elder(judge=judge)
 ```
 
-### Custom Criteria
+### Custom criteria
 
 ```python
 judge = LLMJudge(
@@ -102,288 +93,227 @@ judge = LLMJudge(
         "Does the response accurately address the task?",
         "Is the reasoning clear and well-structured?",
         "Are there any errors or misconceptions?",
-        "How insightful is the analysis?",
-        "Would a non-expert understand this?",
     ],
 )
 ```
 
-### Custom System Prompt
+### Custom system prompt
 
-Define exactly how the judge should evaluate:
+`system_prompt` replaces the default prompt. The judge parses the reply as JSON with the keys
+below, so a custom prompt has to ask for exactly that. `A` is the leader's attempt and `B` the
+challenger's:
 
 ```python
 judge = LLMJudge(
     llm=llm,
     criteria=["accuracy", "helpfulness", "tone"],
-    system_prompt="""You are an expert evaluator.
-You are judging AI assistant responses.
+    system_prompt="""You are an expert evaluator of AI assistant responses.
+Compare two submissions for the same task on accuracy, helpfulness and tone.
 
-Criteria:
-- Accuracy: Is the information correct and factual?
-- Helpfulness: Does it address the user's need effectively?
-- Tone: Is the response professional and respectful?
-
-For each criterion, score 0.0-1.0.
-Declare a winner (A or B).
-Be fair and explain your reasoning.""",
+Reply with valid JSON only:
+{
+    "winner": "A" or "B" or "tie",
+    "reasoning": "why",
+    "scores": {"A": 0.0-1.0, "B": 0.0-1.0},
+    "confidence": 0.0-1.0
+}""",
 )
 ```
 
-### Use Case
+If the reply is not valid JSON, the judge falls back to looking for "submission b" or
+"agent b" in the text and otherwise picks A, with confidence 0.5 and the parse error in
+`verdict.metadata`.
 
-- **Production evaluations** — Real quality assessment
-- **Subjective criteria** — Insights, completeness, creativity
-- **Multi-dimensional evaluation** — Look at multiple aspects
-- **Model comparison** — LLM judges other LLMs fairly
+### Things to know
+
+- The leader's result is always Submission A. The judge may favour a position, and nothing in
+  the repository measures how strong that effect is.
+- The judge model is the quality limit of the verdict.
+- Every trial costs one judge call on top of the two attempts.
 
 ---
 
-## 3. ConsensusJudge (Multiple Judges)
+## 3. ConsensusJudge (a vote)
 
-Combine multiple judges. Each votes, majority rules.
-
-### Basic Setup
+`ConsensusJudge` runs several judges on the same attempts and takes a vote.
 
 ```python
-from orc.judges import ConsensusJudge, MetricsJudge, LLMJudge
-from orc import Elder
+from orc import ConsensusJudge, Elder, LLMJudge, MetricsJudge
 
 judge = ConsensusJudge([
-    MetricsJudge(weights={"speed": 1.0}),
+    MetricsJudge(),
     LLMJudge(llm, criteria=["accuracy"]),
+    LLMJudge(llm, criteria=["clarity"]),
 ])
 
 elder = Elder(judge=judge)
 ```
 
-### Multiple LLM Judges
+With `require_majority=True` (the default) a winner needs more than half the votes; otherwise
+the verdict is a tie. `tiebreaker` is `"first"` (default), `"random"` or a judge name, and
+applies when judges split evenly and a majority is not required.
 
-Use different LLMs to judge (reduces bias):
+### Different models as judges
+
+Different models can reduce one model's bias. This needs OpenAI and Anthropic keys and a
+running Ollama server:
 
 ```python
-from dynabots_core.providers import (
-    OpenAIProvider,
-    AnthropicProvider,
-    OllamaProvider,
-)
+from anthropic import AsyncAnthropic
+from openai import AsyncOpenAI
+
+from dynabots_core.providers import AnthropicProvider, OllamaProvider, OpenAIProvider
+from orc import ConsensusJudge, LLMJudge
 
 judge = ConsensusJudge([
     LLMJudge(
-        OpenAIProvider(model="gpt-4o"),
+        OpenAIProvider(AsyncOpenAI(), model="gpt-4o"),
         criteria=["accuracy", "completeness"],
     ),
     LLMJudge(
-        AnthropicProvider(model="claude-3-opus-20250219"),
+        AnthropicProvider(AsyncAnthropic(), model="claude-opus-5-5"),
         criteria=["accuracy", "clarity"],
     ),
     LLMJudge(
-        OllamaProvider(model="qwen2.5:72b"),
+        OllamaProvider(model="qwen2.5:7b"),
         criteria=["accuracy", "helpfulness"],
     ),
 ])
 ```
 
-### Weighted Consensus
+### Weighted votes
 
-Give some judges more say:
+There is no weight option. Put a judge in the list twice to give it two votes:
 
 ```python
-# Not directly supported, but you can:
-judge = ConsensusJudge([
-    LLMJudge(llm1, criteria=["quality"]),  # 2x votes
-    LLMJudge(llm1, criteria=["quality"]),
-    MetricsJudge(weights={"speed": 1.0}),  # 1x vote
-])
+metrics = MetricsJudge()
+judge = ConsensusJudge([LLMJudge(llm, criteria=["quality"]), metrics, metrics])
 ```
 
-### Use Case
+### Good for
 
-- **High-stakes decisions** — Reduce individual judge bias
-- **Balanced evaluation** — Mix objective and subjective criteria
-- **Research** — Study how different judges correlate
-- **Insurance** — If one judge fails, others still vote
+- Mixing objective and subjective checks
+- Not depending on one judge model
+- It is slower and costs more: every judge runs on every trial
 
 ---
 
-## 4. Building Your Own Judge
+## 4. Writing Your Own Judge
 
-Implement the `Judge` protocol for complete control.
-
-### The Judge Protocol
-
-From `dynabots_core`:
+Any object with an async `evaluate(task, submissions)` that returns a `Verdict` is a judge.
+This is the `Judge` protocol from `dynabots_core`.
 
 ```python
-from dynabots_core.protocols.judge import Judge, Submission
 from dynabots_core import Verdict
+from dynabots_core.protocols.judge import Submission
 
-class MyCustomJudge(Judge):
-    """Your custom judge."""
 
-    async def evaluate(
-        self,
-        task: str,
-        submissions: list[Submission],
-    ) -> Verdict:
-        """
-        Evaluate submissions and return a verdict.
-
-        Args:
-            task: The task description
-            submissions: List of Submission objects (typically 2)
-                - submission.agent_name: str
-                - submission.result: TaskResult
-
-        Returns:
-            Verdict(
-                winner="agent_name",
-                reasoning="Why this agent won",
-                scores={"agent1": 0.8, "agent2": 0.6},
-                confidence=0.95
-            )
-        """
-        # Your evaluation logic here
-        pass
-```
-
-### Example: Custom Business Judge
-
-```python
-from dynabots_core.protocols.judge import Judge, Submission
-from dynabots_core import Verdict
-
-class BusinessValueJudge(Judge):
-    """Evaluates based on business value."""
-
-    def __init__(self, revenue_weight=0.5, user_impact_weight=0.5):
-        self.revenue_weight = revenue_weight
-        self.user_impact_weight = user_impact_weight
+class ShorterWins:
+    """Prefers the shorter answer from a successful attempt."""
 
     async def evaluate(self, task: str, submissions: list[Submission]) -> Verdict:
-        """Score each submission on business metrics."""
         scores = {}
-
         for sub in submissions:
-            data = sub.result.data or {}
+            # sub.agent is the agent's name, sub.result is its TaskResult
+            ok = sub.result.is_success
+            length = len(str(sub.result.data or ""))
+            scores[sub.agent] = (1.0 / (1 + length)) if ok else 0.0
 
-            # Extract business metrics from the response
-            revenue_impact = data.get("estimated_revenue_impact", 0)
-            user_impact = data.get("user_satisfaction_impact", 0)
-
-            # Normalize (example: revenue in $1000s, satisfaction 0-1)
-            normalized_revenue = min(revenue_impact / 100, 1.0)  # Max $100k
-            normalized_users = user_impact  # 0-1
-
-            # Calculate score
-            score = (
-                normalized_revenue * self.revenue_weight
-                + normalized_users * self.user_impact_weight
-            )
-
-            scores[sub.agent_name] = score
-
-        # Determine winner
         winner = max(scores, key=scores.get)
         loser = min(scores, key=scores.get)
 
-        verdict = Verdict(
-            winner=winner,
-            reasoning=f"{winner} delivers better business value "
-                     f"({scores[winner]:.2f} vs {scores[loser]:.2f})",
-            scores=scores,
-            confidence=0.9 if abs(scores[winner] - scores[loser]) > 0.2 else 0.7,
-        )
-
-        return verdict
-```
-
-### Use in Arena
-
-```python
-from orc import TheArena, Elder
-
-judge = BusinessValueJudge(revenue_weight=0.6, user_impact_weight=0.4)
-elder = Elder(judge=judge)
-
-arena = TheArena(warriors=[agent1, agent2], elder=elder)
-result = await arena.battle("Recommend a new feature")
-```
-
----
-
-## Example: Code Quality Judge
-
-```python
-class CodeQualityJudge(Judge):
-    """Evaluates code quality."""
-
-    async def evaluate(self, task: str, submissions: list[Submission]) -> Verdict:
-        """Score code submissions."""
-        scores = {}
-
-        for sub in submissions:
-            code = sub.result.data.get("code", "")
-
-            # Simple metrics
-            has_docstrings = code.count('"""') >= 2 or code.count("'''") >= 2
-            has_tests = "test_" in code or "@pytest" in code
-            line_count = len(code.split("\n"))
-            complexity_estimate = code.count("if ") + code.count("for ") + code.count("while ")
-
-            # Score (not meant to be real evaluation logic)
-            score = 0.0
-            score += 0.3 if has_docstrings else 0
-            score += 0.2 if has_tests else 0
-            score += 0.3 if 100 < line_count < 500 else 0.1
-            score += 0.2 if complexity_estimate < 10 else 0
-
-            scores[sub.agent_name] = score
-
-        winner = max(scores, key=scores.get)
+        if scores[winner] == scores[loser]:
+            return Verdict(winner="tie", reasoning="Same score", scores=scores)
 
         return Verdict(
             winner=winner,
-            reasoning=f"{winner} produced higher quality code",
+            reasoning=f"{winner} gave the shorter successful answer",
             scores=scores,
-            confidence=0.85,
+            confidence=0.9,
+        )
+```
+
+`Submission` has `agent`, `result`, `latency_ms`, `cost` and `metadata`. The `result` is the
+agent's `TaskResult`: `result.data` holds what `process_task` returned. A `Warrior` returns a
+dict with `response` and `model`.
+
+### Using it
+
+```python
+from orc import Elder, TheArena
+
+elder = Elder(judge=ShorterWins())
+arena = TheArena(warriors=[agent1, agent2], elder=elder)
+result = await arena.battle("Recommend a new feature", domain="product")
+```
+
+### Example: a checker for code answers
+
+A judge can run real checks. This one scores a `Warrior`'s reply by what it contains. The
+checks are crude on purpose: replace them with what matters for your tasks, such as running
+the tests.
+
+```python
+from dynabots_core import Verdict
+
+
+class CodeQualityJudge:
+    """Scores code in the reply by a few surface checks."""
+
+    async def evaluate(self, task, submissions):
+        scores = {}
+        for sub in submissions:
+            data = sub.result.data
+            code = data.get("response", "") if isinstance(data, dict) else str(data or "")
+
+            score = 0.0
+            score += 0.3 if '"""' in code or "'''" in code else 0.0  # has a docstring
+            score += 0.2 if "def test_" in code else 0.0             # has a test
+            score += 0.3 if 5 < len(code.splitlines()) < 200 else 0.1
+            scores[sub.agent] = score
+
+        winner = max(scores, key=scores.get)
+        if len(set(scores.values())) == 1:
+            winner = "tie"
+
+        return Verdict(
+            winner=winner,
+            reasoning=f"Scores: {scores}",
+            scores=scores,
+            confidence=0.5,
         )
 ```
 
 ---
 
-## Recommendation: Which Judge?
+## Which Judge?
 
-| Use Case | Judge | Why |
-|----------|-------|-----|
-| Testing locally | `MetricsJudge` | No API keys, fast, deterministic |
-| Comparing models | `LLMJudge` | Evaluate quality subjectively |
-| Production (high-stakes) | `ConsensusJudge` | Reduce bias, more confident verdicts |
-| Custom evaluation | Custom Judge | Full control, domain-specific logic |
+| Situation | Judge | Why |
+|-----------|-------|-----|
+| Tests and local runs | `MetricsJudge` | No model, quick, nothing to pay for |
+| Quality you can compute | `MetricsJudge` + `accuracy_checker` | Your check decides |
+| Quality only a reader can judge | `LLMJudge` | A model reads both answers |
+| Not trusting one judge | `ConsensusJudge` | Several opinions, one vote |
+| Your own rules | A custom judge | Full control |
 
 ---
 
 ## Tips
 
-1. **MetricsJudge is reproducible** — Same inputs always give same winner. Good for testing.
-
-2. **LLMJudge uses tokens** — Might be expensive with large responses. Consider cost.
-
-3. **ConsensusJudge is slower** — Multiple judges = multiple evaluations. But more confidence.
-
-4. **Custom judges can access anything** — TaskResult.data, TaskResult.duration_ms, anything you put there.
-
-5. **Define clear criteria** — Judges perform better with explicit evaluation instructions.
-
-6. **Consider domain-specific judges** — A judge tailored to YOUR domain will produce better verdicts.
+1. **A tie keeps the leader.** If a judge returns ties too often, challengers never win.
+   `MetricsJudge` ties whenever the two scores are within 0.05.
+2. **`LLMJudge` costs tokens.** Long answers make long judge prompts.
+3. **`ConsensusJudge` is slower.** Its judges run at the same time, but each still takes a call.
+4. **A custom judge can read anything on the result:** `result.data`, `result.duration_ms`,
+   `result.error_message`.
+5. **Name your criteria.** A judge does better with explicit instructions.
 
 ---
 
 ## Next Steps
 
-- Try `MetricsJudge` for quick testing
-- Move to `LLMJudge` for production
-- Build a custom judge if you need domain-specific evaluation
-- Combine judges with `ConsensusJudge` for high-confidence decisions
+- Use `MetricsJudge` for a first run
+- Move to `LLMJudge` when the answers need reading
+- Write a custom judge when you can check the answer by code
 
-See also: [Challenge Strategies](strategies.md) — Control when warriors challenge for leadership.
+See also: [Challenge Strategies](strategies.md): control when Warriors challenge for leadership.

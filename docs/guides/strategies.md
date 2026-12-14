@@ -1,21 +1,25 @@
 # Challenge Strategies
 
-Control **when** warriors challenge for domain leadership.
+Control **when** a Warrior challenges for a domain.
 
-By default, challenges are probabilistic (controlled by `challenge_probability` in ArenaConfig). But you can customize strategy per warrior.
+A challenge needs several things in a row. The Arena checks them in this order for every
+other agent that claims the domain: the agent is out of its cooldown, its reputation is at
+least `min_reputation_to_challenge`, a random draw passes `challenge_probability`, and then
+its **challenge strategy** agrees. The strategy is the last word, and you set one per agent.
 
 ---
 
 ## Overview
 
-A **Challenge Strategy** determines if a warrior challenges the current Warlord.
+A strategy is any object with a `should_challenge` method. Set it on a Warrior (or any agent)
+as the `challenge_strategy` attribute. Without one, an agent uses `AlwaysChallenge`.
 
 ```python
-from orc import Warrior, AlwaysChallenge, ReputationBased, CooldownStrategy, SpecialistStrategy
+from orc import Warrior, CooldownStrategy
 
 warrior = Warrior(
     name="Grok",
-    llm_client="gpt-4o",
+    llm_client="stand-in",
     system_prompt="...",
     domains=["backend", "python"],
 )
@@ -24,17 +28,13 @@ warrior = Warrior(
 warrior.challenge_strategy = CooldownStrategy(base_cooldown=3600)
 ```
 
-When the Warlord attempts a task in a contested domain, the strategy decides: challenge or defer?
-
 ---
 
 ## Strategy Types
 
 ### 1. AlwaysChallenge
 
-**Always challenge when you can.**
-
-Use when you want aggressive competition. The warrior challenges the Warlord every time.
+**Always challenges when it is eligible.** This is the default.
 
 ```python
 from orc import AlwaysChallenge
@@ -42,109 +42,70 @@ from orc import AlwaysChallenge
 warrior.challenge_strategy = AlwaysChallenge()
 ```
 
-**Characteristics:**
-
-- Always challenges on domain overlap
-- High energy, high competition
-- Good for testing (forces lots of trials)
-- Risky if reputation is low (many losses)
-
-**Use case:**
-
-- Aggressive agents
-- Forcing trials for evaluation
-- Berserker warrior archetype
+- Challenges whenever the cooldown, reputation and random draw allow
+- Gives the most trials for a given `challenge_probability`
+- Good for tests, and for forcing trials when you want data
 
 ---
 
 ### 2. ReputationBased
 
-**Challenge only if confident.**
-
-Challenge only when your reputation meets or exceeds a threshold relative to the Warlord.
+**Challenges only when ahead.** It challenges when its own reputation in the domain is more than
+`threshold` above the leader's.
 
 ```python
 from orc import ReputationBased
 
-# Challenge if your rep is at least 10% lower than warlord's
+# Challenge only if my reputation exceeds the leader's by more than 0.1
 warrior.challenge_strategy = ReputationBased(threshold=0.1)
 ```
 
 **Parameters:**
 
-- `threshold` (default 0.0) — Min reputation to challenge
-  - `0.0` — Challenge if rep >= Warlord's rep
-  - `0.1` — Challenge if rep >= Warlord's rep - 0.1
-  - `0.5` — Challenge if rep >= Warlord's rep - 0.5
+- `threshold` (default `0.1`): how far above the leader's reputation to be
 
-**Characteristics:**
-
-- Conservative, calculates odds
-- Challenges when likely to win
-- Reduces wasted losses
-- Gradual climb to dominance
-
-**Use case:**
-
-- Strategic agents
-- Agents learning over time
-- Calculating warrior archetype
+**Watch out:** every agent starts at 0.5, so a `ReputationBased` agent facing a leader that has
+not lost anything has nothing to challenge with. Reputation only moves in trials, so this
+strategy mostly waits for other agents to wear the leader down. A domain where every agent
+uses it never holds a trial.
 
 ---
 
 ### 3. CooldownStrategy
 
-**Back off after losses. Exponential backoff.**
-
-After losing a challenge, wait before trying again. Cooldown increases exponentially.
+**Backs off after losses**, with a longer wait after each one.
 
 ```python
 from orc import CooldownStrategy
 
-# Wait 60 seconds after loss, then 120, 240, etc.
+# After 1 recorded loss wait 120 seconds, after 2 wait 240, and so on up to max_cooldown
 warrior.challenge_strategy = CooldownStrategy(base_cooldown=60)
 ```
 
 **Parameters:**
 
-- `base_cooldown` (default 60 seconds) — Initial wait time
-- Doubles after each loss (exponential backoff)
+- `base_cooldown` (default 300 seconds)
+- `loss_multiplier` (default 2.0): the wait is `base_cooldown` times this, raised to the number of recorded losses
+- `max_cooldown` (default 3600 seconds)
 
-**How it works:**
+**It only knows what you tell it.** The strategy keeps its own loss count, and the Arena does
+not update it. Call `strategy.record_loss(domain)` after a loss and `strategy.record_win(domain)`
+after a win, for example from the `on_succession` and `on_trial_complete` hooks. Used alone,
+without those calls, it never blocks a challenge, so it behaves like `AlwaysChallenge`.
 
-1. Challenge Warlord, lose
-2. Cooldown = 60 seconds (wait)
-3. Challenge again, lose
-4. Cooldown = 120 seconds (wait)
-5. Challenge again, lose
-6. Cooldown = 240 seconds (wait)
-...
-
-**Characteristics:**
-
-- Cautious after defeats
-- Learns from losses
-- Eventually tries again (patience wears off)
-- Good for realistic agent behavior
-
-**Use case:**
-
-- Patient agents
-- Learning from mistakes
-- Shaman/wise warrior archetype
+The Arena has its own cooldown as well (`challenge_cooldown_seconds`, 300 by default), which
+applies to every agent after each challenge it makes.
 
 ---
 
 ### 4. SpecialistStrategy
 
-**Only challenge in specific domains.**
-
-Challenge for leadership only in domains where you specialize.
+**Challenges only in the domains you list.**
 
 ```python
 from orc import SpecialistStrategy
 
-# Only challenge in "backend" domain, defer in "devops"
+# Challenge in "backend" and "python" only
 warrior.challenge_strategy = SpecialistStrategy(
     specialties=["backend", "python"]
 )
@@ -152,84 +113,59 @@ warrior.challenge_strategy = SpecialistStrategy(
 
 **Parameters:**
 
-- `specialties` — Domains where the warrior competes
+- `specialties`: domains where the agent challenges. With none, it never challenges.
+- `min_reputation` (default 0.3): lowest reputation at which it challenges
 
-**How it works:**
-
-- Task in "backend"? Challenge the Warlord.
-- Task in "devops"? Defer to current Warlord.
-- Task in "infrastructure"? Defer.
-
-**Characteristics:**
-
-- Focused competition
-- Wins in specialty domains
-- Preserves energy
-- Reduces losses in weak domains
-
-**Use case:**
-
-- Specialist agents
-- Domain-specific expertise
-- Focused warrior archetype
+A task in a domain outside the list is left to the current leader.
 
 ---
 
 ## Custom Strategy
 
-Implement your own strategy by extending the protocol.
+A strategy is a plain object with one method. It is called **synchronously**, with keyword
+arguments, and returns a bool. `ChallengeStrategy` in `orc.strategies` is a protocol, so
+you do not have to subclass it:
 
 ```python
-from orc.strategies import ChallengeStrategy
-
-class MyCustomStrategy(ChallengeStrategy):
+class MyCustomStrategy:
     """Custom challenge strategy."""
 
-    async def should_challenge(
+    def should_challenge(
         self,
-        warrior_name: str,
-        warlord_name: str,
         domain: str,
-        warrior_reputation: float,
+        warlord_name: str,
         warlord_reputation: float,
+        challenger_reputation: float,
     ) -> bool:
         """
-        Decide whether to challenge.
-
         Args:
-            warrior_name: Your name
-            warlord_name: Current Warlord's name
             domain: Domain being contested
-            warrior_reputation: Your reputation in this domain
-            warlord_reputation: Warlord's reputation
+            warlord_name: Current leader's name
+            warlord_reputation: Leader's reputation in the domain
+            challenger_reputation: This agent's reputation in the domain
 
         Returns:
-            True to challenge, False to defer
+            True to challenge, False to stay out of it
         """
-        # Your logic here
-        pass
+        return True
 ```
 
-### Example: Threshold-Based Strategy
+Do not make `should_challenge` `async`: the Arena would receive a coroutine, which is always
+true, and every check would pass.
+
+### Example: Within Reach
 
 ```python
-class ThresholdStrategy(ChallengeStrategy):
-    """Challenge if reputation is within threshold of Warlord."""
+class WithinReach:
+    """Challenge when no more than `gap` behind the leader."""
 
-    def __init__(self, threshold=0.15):
-        self.threshold = threshold
+    def __init__(self, gap=0.15):
+        self.gap = gap
 
-    async def should_challenge(
-        self,
-        warrior_name: str,
-        warlord_name: str,
-        domain: str,
-        warrior_reputation: float,
-        warlord_reputation: float,
+    def should_challenge(
+        self, domain, warlord_name, warlord_reputation, challenger_reputation
     ) -> bool:
-        """Challenge if reputation gap is within threshold."""
-        gap = warlord_reputation - warrior_reputation
-        return gap <= self.threshold
+        return warlord_reputation - challenger_reputation <= self.gap
 ```
 
 ### Example: Time-Based Strategy
@@ -237,99 +173,69 @@ class ThresholdStrategy(ChallengeStrategy):
 ```python
 from datetime import datetime, timedelta
 
-class TimeBasedStrategy(ChallengeStrategy):
-    """Challenge every N hours."""
+
+class TimeBasedStrategy:
+    """Challenge a given leader at most once every N hours."""
 
     def __init__(self, hours_between_challenges=4):
         self.hours = hours_between_challenges
         self.last_challenge = {}
 
-    async def should_challenge(
-        self,
-        warrior_name: str,
-        warlord_name: str,
-        domain: str,
-        warrior_reputation: float,
-        warlord_reputation: float,
+    def should_challenge(
+        self, domain, warlord_name, warlord_reputation, challenger_reputation
     ) -> bool:
-        """Challenge if enough time has passed."""
         key = f"{domain}:{warlord_name}"
+        now = datetime.now()
 
-        if key not in self.last_challenge:
-            self.last_challenge[key] = datetime.now()
-            return True
-
-        elapsed = datetime.now() - self.last_challenge[key]
-        if elapsed >= timedelta(hours=self.hours):
-            self.last_challenge[key] = datetime.now()
+        last = self.last_challenge.get(key)
+        if last is None or now - last >= timedelta(hours=self.hours):
+            self.last_challenge[key] = now
             return True
 
         return False
-```
-
-### Example: Weighted Probability
-
-```python
-import random
-
-class WeightedProbabilityStrategy(ChallengeStrategy):
-    """Challenge with probability based on reputation."""
-
-    def __init__(self, base_probability=0.3):
-        self.base_prob = base_probability
-
-    async def should_challenge(
-        self,
-        warrior_name: str,
-        warlord_name: str,
-        domain: str,
-        warrior_reputation: float,
-        warlord_reputation: float,
-    ) -> bool:
-        """Adjust probability based on reputation gap."""
-        # More confident if reputation is high
-        confidence = min(warrior_reputation, 1.0)
-        adjusted_prob = self.base_prob * confidence
-        return random.random() < adjusted_prob
 ```
 
 ---
 
 ## Strategy Comparison
 
-| Strategy | Challenge Frequency | When to Use | Archetype |
-|----------|-------------------|------------|-----------|
-| `AlwaysChallenge` | Very high | Testing, aggressive agents | Berserker |
-| `ReputationBased` | Moderate | Strategic agents | Tactician |
-| `CooldownStrategy` | Low (after losses) | Patient learning | Shaman |
-| `SpecialistStrategy` | Medium (domain-specific) | Specialist agents | Ranger |
+| Strategy | Challenges when | Notes |
+|----------|-----------------|-------|
+| `AlwaysChallenge` | Always | The default |
+| `ReputationBased` | Its reputation exceeds the leader's by more than `threshold` | Never starts a challenge between equals |
+| `CooldownStrategy` | Its own cooldown has passed | The loss count is yours to maintain |
+| `SpecialistStrategy` | The domain is in `specialties` and its reputation is high enough | Never challenges with an empty list |
+
+The warrior archetypes are for fun: Berserker for `AlwaysChallenge`, Tactician for
+`ReputationBased`, Shaman for `CooldownStrategy`, Ranger for `SpecialistStrategy`.
 
 ---
 
 ## Combining with Arena Config
 
-Strategy works **with** arena config, not instead of it:
+A strategy works **with** the arena settings, not instead of them:
 
 ```python
-from orc import TheArena, ArenaConfig
+from orc import AlwaysChallenge, ReputationBased, SpecialistStrategy, TheArena
 
 arena = TheArena(
     warriors=[grok, thrall, sylvanas],
     elder=elder,
-    challenge_probability=0.5,  # Arena base probability
+    challenge_probability=0.5,  # arena-wide chance
 )
 
-# AND assign per-warrior strategies
+# And per-warrior strategies
 grok.challenge_strategy = AlwaysChallenge()
 thrall.challenge_strategy = ReputationBased(threshold=0.15)
 sylvanas.challenge_strategy = SpecialistStrategy(specialties=["magic"])
 ```
 
-**How they interact:**
+**How they combine:**
 
-1. Arena decides whether to allow a challenge (based on `challenge_probability`)
-2. If allowed, warrior's strategy decides whether to initiate
-3. Both must be true for a challenge to happen
+1. The agent must be out of its cooldown and have enough reputation.
+2. A random draw must pass `challenge_probability`.
+3. Its strategy must return `True`.
+4. If several agents get through, one is drawn at random, weighted by reputation.
 
 ---
 
@@ -337,20 +243,23 @@ sylvanas.challenge_strategy = SpecialistStrategy(specialties=["magic"])
 
 ```python
 import asyncio
-from orc import Warrior, Elder, TheArena
+
 from orc import (
     AlwaysChallenge,
-    ReputationBased,
     CooldownStrategy,
+    Elder,
+    MetricsJudge,
+    ReputationBased,
     SpecialistStrategy,
+    TheArena,
+    Warrior,
 )
-from orc.judges import MetricsJudge
+
 
 async def main():
-    # Create warriors with different strategies
     berserker = Warrior(
         name="Berserker",
-        llm_client="mock",
+        llm_client="stand-in",
         system_prompt="Always attack!",
         domains=["combat", "melee"],
     )
@@ -358,7 +267,7 @@ async def main():
 
     tactician = Warrior(
         name="Tactician",
-        llm_client="mock",
+        llm_client="stand-in",
         system_prompt="Think before acting.",
         domains=["combat", "strategy"],
     )
@@ -366,7 +275,7 @@ async def main():
 
     patient = Warrior(
         name="Patient",
-        llm_client="mock",
+        llm_client="stand-in",
         system_prompt="Wisdom comes with time.",
         domains=["strategy", "magic"],
     )
@@ -374,57 +283,53 @@ async def main():
 
     specialist = Warrior(
         name="Specialist",
-        llm_client="mock",
+        llm_client="stand-in",
         system_prompt="Master of my domain.",
         domains=["magic", "healing"],
     )
     specialist.challenge_strategy = SpecialistStrategy(specialties=["magic"])
 
-    elder = Elder(judge=MetricsJudge())
-
     arena = TheArena(
         warriors=[berserker, tactician, patient, specialist],
-        elder=elder,
+        elder=Elder(judge=MetricsJudge()),
         challenge_probability=0.8,
     )
 
     tasks = [
-        "Melee combat challenge",
-        "Strategic decision required",
-        "Magic spell casting",
-        "Healing ritual needed",
+        ("Melee combat challenge", "combat"),
+        ("Strategic decision required", "strategy"),
+        ("Magic spell casting", "magic"),
+        ("Healing ritual needed", "healing"),
     ]
 
-    for task in tasks:
-        result = await arena.battle(task)
+    for task, domain in tasks:
+        result = await arena.battle(task, domain=domain)
         print(f"{task} -> Winner: {result.winner}")
 
-    # Show who dominates each domain
     for domain in ["combat", "strategy", "magic"]:
-        warlord = arena.get_warlord(domain)
-        print(f"Warlord of {domain}: {warlord}")
+        print(f"Warlord of {domain}: {arena.get_warlord(domain)}")
 
-if __name__ == "__main__":
-    asyncio.run(main())
+
+asyncio.run(main())
 ```
+
+Stand-ins both succeed, so every verdict is a tie and the first agent to claim a domain keeps
+it. To see leaders change, give the Warriors real models or use agents whose results differ,
+as in the [Quick Start](../getting-started/quick-start.md).
 
 ---
 
 ## Tips
 
-1. **Test with high `challenge_probability`** — See all strategies in action
-2. **Pair strategies with system prompts** — Berserker warrior + AlwaysChallenge makes sense
-3. **Custom strategies can track history** — Remember past challenges, adjust behavior
-4. **ReputationBased is conservative** — Good for stable leadership
-5. **CooldownStrategy learns from losses** — Feels realistic
-6. **SpecialistStrategy reduces waste** — Focus energy on domains you own
+1. **Test with a high `challenge_probability`.** It shows every strategy in action.
+2. **`ReputationBased` needs reputations that differ.** Mix it with agents that challenge.
+3. **`CooldownStrategy` needs your calls** to `record_loss` and `record_win`.
+4. **Strategies can keep history.** They are ordinary objects.
 
 ---
 
 ## Next Steps
 
-- Try different strategies and observe leaderboards
-- Combine strategies for interesting behavior
-- Build a custom strategy for your domain
-- See: [Use Cases](use-cases.md) — Practical applications
-
+- Try different strategies and read the leaderboards
+- Write a strategy for your domain
+- See [Use Cases](use-cases.md)

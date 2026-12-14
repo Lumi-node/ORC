@@ -9,10 +9,11 @@ This guide is for maintaining and updating the ORC documentation site.
 ### First Time
 
 ```bash
-cd /mnt/4TB_SSD_1/ORC
+git clone https://github.com/Lumi-node/ORC.git
+cd ORC
 python -m venv .venv
 source .venv/bin/activate
-pip install mkdocs-material "mkdocstrings[python]"
+pip install -e . mkdocs-material "mkdocstrings[python]"
 ```
 
 ### Build and Serve
@@ -177,7 +178,7 @@ source .venv/bin/activate
 mkdocs gh-deploy --force
 ```
 
-This builds and deploys to `gh-pages` branch.
+This builds and deploys to `gh-pages` branch. The workflow does the same on every push to `main`, so a manual deploy is rarely needed.
 
 ### Automatic Deploy
 
@@ -291,7 +292,7 @@ Test:
 
 Before pushing to main:
 
-- [ ] Ran `mkdocs serve` and verified
+- [ ] Ran `mkdocs build --strict` and `mkdocs serve` and verified
 - [ ] All links work
 - [ ] Code examples are complete and correct
 - [ ] No spelling/grammar errors

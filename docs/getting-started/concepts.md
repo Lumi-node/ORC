@@ -1,173 +1,161 @@
 # Core Concepts
 
-Understand the fundamentals of ORC's competitive orchestration model.
+The rules of ORC's competitive orchestration. They are taken from
+[`orc/arena/arena.py`](https://github.com/Lumi-node/ORC/blob/main/orc/arena/arena.py) and
+[`orc/arena/trial.py`](https://github.com/Lumi-node/ORC/blob/main/orc/arena/trial.py), with the
+defaults from `ArenaConfig`.
 
 ---
 
 ## The Mapping Table
 
-ORC uses fantasy theming over technical concepts:
+ORC puts orc names over plain concepts:
 
-| ORC Theme | AI Concept | What It Does |
-|-----------|-----------|--------------|
-| **Warrior** | Agent | An AI assistant with an LLM, system prompt, and claimed domains |
-| **Elder** | Judge | Evaluates warrior submissions and determines winners |
-| **Warchief** | Leader | The current champion of a domain; holds power until defeated |
-| **The Arena** | Orchestrator | Manages competition, tracks reputation, executes trials |
-| **Trial** | Head-to-head evaluation | Two warriors compete on the same task; Elder judges |
-| **Reputation** | Performance score | Tracked per domain; affects challenge probability |
-| **Domain** | Capability area | A category of tasks (e.g., "backend", "data analysis") |
-| **Succession** | Leadership change | When a challenger beats the warlord and takes the throne |
+| ORC Theme | Plain concept | What It Does |
+|-----------|---------------|--------------|
+| **Warrior** | Agent | A model client (or stand-in), a system prompt, and the domains it claims |
+| **Elder** | Judge | Scores the attempts in a trial and names a winner, or a tie |
+| **Warchief** | Domain leader | The agent that currently handles a domain. The standard API calls it the *warlord*: `get_warlord(domain)` returns its name |
+| **The Arena** | Orchestrator | Runs tasks, starts trials and keeps reputation |
+| **Trial** | Head-to-head contest | Leader and challenger attempt the same task and the Elder scores both |
+| **Reputation** | Score per agent and domain | Starts at 0.5, stays between 0 and 1 |
+| **Domain** | Kind of task | A label such as `"backend"` that agents claim |
+| **Succession** | Change of leader | A challenger beats the leader and takes the domain |
 
 ---
 
 ## The Flow
 
-Here's what happens when a task enters The Arena:
+What happens when a task enters The Arena:
 
 ```
 ┌─────────────────────────────────────────────┐
 │ 1. TASK ARRIVES                             │
-│    "Optimize database connection pooling"   │
+│    arena.process(task, domain="backend")    │
 └────────────┬────────────────────────────────┘
              │
              v
 ┌─────────────────────────────────────────────┐
-│ 2. DOMAIN INFERRED                          │
-│    Task likely belongs to "backend" domain  │
+│ 2. DOMAIN                                   │
+│    Given by you, or guessed by looking for  │
+│    domain names and capability names in the │
+│    task text                                │
 └────────────┬────────────────────────────────┘
              │
              v
 ┌─────────────────────────────────────────────┐
-│ 3. WARLORD IDENTIFIED                       │
-│    Who currently rules "backend"?           │
-│    Let's say: Grok (reputation: 0.85)       │
+│ 3. THE WARLORD IS LOOKED UP                 │
+│    The first agent in the list that claims  │
+│    the domain, until someone takes it       │
 └────────────┬────────────────────────────────┘
              │
              v
 ┌─────────────────────────────────────────────┐
-│ 4. WARLORD ATTEMPTS TASK                    │
-│    Grok processes: "Optimize..."            │
-│    Returns: TaskResult with response        │
+│ 4. CHALLENGE DECISION                       │
+│    Each other agent that claims the domain  │
+│    must be out of cooldown, have enough     │
+│    reputation, pass a random draw at        │
+│    challenge_probability and have its       │
+│    strategy agree. One is picked at random, │
+│    weighted by reputation.                  │
 └────────────┬────────────────────────────────┘
-             │
-             v
-┌─────────────────────────────────────────────┐
-│ 5. CHALLENGE DECISION                       │
-│    Does any other warrior challenge?        │
-│    Probability = challenge_probability      │
-│    (adjusted by reputation gap)             │
-└────────────┬────────────────────────────────┘
-        YES  │  NO
-            v      v
-    ┌──────────┐  ┌──────────────────────┐
-    │ 6. TRIAL │  │ Warlord keeps domain │
-    └──┬───────┘  └──────────────────────┘
-       │
-       v
-┌─────────────────────────────────────────────┐
-│ 7. CHALLENGER EMERGES                       │
-│    Thrall (reputation: 0.72) challenges     │
-└────────────┬────────────────────────────────┘
-             │
-             v
-┌─────────────────────────────────────────────┐
-│ 8. PARALLEL EXECUTION                       │
-│    Both attempt same task:                  │
-│    Grok   → TaskResult {response, duration} │
-│    Thrall → TaskResult {response, duration} │
-└────────────┬────────────────────────────────┘
-             │
-             v
-┌─────────────────────────────────────────────┐
-│ 9. ELDER JUDGES                             │
-│    Evaluates both submissions               │
-│    Returns: Verdict with winner             │
-└────────────┬────────────────────────────────┘
-             │
-             v
-┌─────────────────────────────────────────────┐
-│ 10. SUCCESSION (if challenged warrior won) │
-│    No change: Grok stays warlord            │
-│    Reputation updated:                      │
-│    - Grok: +0.05 (defense bonus)            │
-│    - Thrall: -0.02 (loss penalty)           │
-│                                             │
-│ OR SUCCESSION (if challenger won)          │
-│    Thrall becomes new warlord of "backend"  │
-│    Reputation updated:                      │
-│    - Thrall: +0.1 (victory bonus)           │
-│    - Grok: -0.05 (loss penalty)             │
-└────────────┬────────────────────────────────┘
-             │
-             v
-      TASK COMPLETE
+        NO   │   YES
+        v    v
+┌──────────┐ ┌────────────────────────────────┐
+│ Warlord  │ │ 5. TRIAL                       │
+│ runs the │ │    Both run the same task      │
+│ task     │ │    (at the same time, each     │
+│ alone    │ │    with a timeout)             │
+└──────────┘ │    The Elder scores both       │
+             └──────────────┬─────────────────┘
+                            v
+             ┌────────────────────────────────┐
+             │ 6. RESULT                      │
+             │    Challenger wins: it leads   │
+             │    the domain from now on      │
+             │    Warlord wins or tie: the    │
+             │    Warlord stays               │
+             └────────────────────────────────┘
 ```
+
+Without a challenge nothing is scored and no reputation changes. A trial runs the task
+twice, so how often agents challenge is a cost setting as well as a rules setting.
 
 ---
 
 ## Warriors
 
-A **Warrior** is an AI agent in The Arena.
+A **Warrior** is an agent in The Arena.
 
 ```python
 from orc import Warrior
 
 warrior = Warrior(
     name="Grok",
-    llm_client="gpt-4o",           # LLM to use (string or provider instance)
-    system_prompt="You are a...",  # Defines expertise
-    temperature=0.7,               # LLM temperature
-    capabilities=["code_review"],  # What this warrior can do
-    domains=["backend"],           # Domains this warrior claims
+    llm_client="stand-in",         # a string: stand-in answer, no model call
+    system_prompt="You are a...",  # defines expertise
+    temperature=0.7,               # passed to the model
+    capabilities=["code_review"],  # labels
+    domains=["backend"],           # domains this Warrior claims
 )
 ```
 
 **Properties:**
 
-- `name` — Unique identifier
-- `llm_client` — The LLM (OpenAI, Anthropic, Ollama, or "mock")
-- `system_prompt` — Expertise definition (system role)
-- `temperature` — Creativity (0=deterministic, 1=random)
-- `capabilities` — Skills (descriptive)
-- `domains` — Claimed expertise areas (triggers competitions)
+- `name`: unique identifier
+- `llm_client`: an `LLMProvider` object (OpenAI, Anthropic, Ollama or your own), or a string. A
+  string does not select a model: the Warrior returns a stand-in answer after a random 50 to
+  500 ms.
+- `system_prompt`: sent as the system message to the provider
+- `temperature`: sent to the provider
+- `capabilities`: labels. If `domains` is empty the Arena uses them as domains.
+- `domains`: the domains the Warrior claims. Overlap is what lets agents challenge each other.
 
-**Key insight:** Warriors don't request permission. They **claim domains**. If another warrior claims the same domain, competition happens.
+The standard `Arena` does not need Warriors: any object with `name`, `capabilities` and an
+async `process_task(task, context)` that returns a `TaskResult` can compete.
 
 ---
 
 ## Domains and Overlaps
 
-Domains are how ORC triggers competition.
-
-Example:
+Domains are what trigger competition.
 
 ```python
 # Grok claims "backend" and "python"
 grok = Warrior(..., domains=["backend", "python"])
 
-# Thrall also claims "backend" — competition!
+# Thrall also claims "backend": they can challenge each other there
 thrall = Warrior(..., domains=["backend", "infrastructure"])
 
-# Sylvanas claims "python" — also competition!
+# Sylvanas claims "python": she can challenge Grok there
 sylvanas = Warrior(..., domains=["python", "devops"])
 ```
 
-When a task relates to a domain:
+For a task in a domain:
 
-1. The current **Warlord** for that domain handles it
-2. Other warriors claiming that domain might **challenge**
-3. Challenge probability is controlled by `challenge_probability` config
-4. If a challenge happens, a **Trial** is executed
+1. The current **Warlord** of the domain is the agent that handles it.
+2. Other agents that claim the domain may **challenge**.
+3. `challenge_probability` is the chance that an eligible agent considers challenging.
+4. If one challenges, a **Trial** runs.
+
+An agent that claims a domain alone is never challenged there.
 
 ---
 
 ## Trials
 
-A **Trial** is head-to-head combat: same task, two warriors, Elder judges.
+A **Trial** is one task, two agents, one judge. The Arena builds it for you; you can also run
+one directly.
 
 ```python
+import asyncio
+
+from orc import Elder, MetricsJudge, Warrior
 from orc.arena.trial import Trial
+
+grok = Warrior(name="Grok", llm_client="stand-in", system_prompt="...", domains=["backend"])
+thrall = Warrior(name="Thrall", llm_client="stand-in", system_prompt="...", domains=["backend"])
+elder = Elder(judge=MetricsJudge())
 
 trial = Trial(
     task="Optimize database queries",
@@ -175,124 +163,115 @@ trial = Trial(
     warlord=grok,
     challenger=thrall,
     judge=elder.judge,
-    timeout=300,  # seconds
-    parallel=True,  # Run attempts in parallel
+    timeout=300,    # seconds, for each attempt
+    parallel=True,  # run both attempts at the same time
 )
 
-result = await trial.execute()
+result = asyncio.run(trial.execute())
 print(f"Winner: {result.winner}")
 ```
 
 **Trial process:**
 
-1. Both warriors receive the **same task**
-2. Both attempt to solve it (in parallel or sequentially)
-3. **Elder** receives both TaskResults
-4. Elder evaluates based on criteria (accuracy, speed, clarity, etc.)
-5. Elder declares a winner (or tie)
-6. Reputations are updated
-7. If challenger won, they become new Warlord
+1. Both agents get the **same task**.
+2. An error or a timeout counts as a failed attempt.
+3. The judge receives both results and returns a `Verdict`: a winner, or `"tie"`.
+4. A tie, or a verdict that names neither agent, goes to the defending Warlord.
+5. The Arena then updates reputation and, if the challenger won, the leader.
 
 ---
 
-## Reputation System
+## Reputation
 
-**Reputation** tracks performance per domain, per warrior.
+**Reputation** is kept per agent and domain, between 0 and 1.
 
 ```python
-# Check a warrior's reputation
 rep = arena.get_reputation("Grok", "backend")
 print(f"Grok's backend reputation: {rep}")
 
-# Get full leaderboard for a domain
-leaderboard = arena.get_leaderboard("backend", limit=10)
-for entry in leaderboard:
+for entry in arena.get_leaderboard("backend", limit=10):
     print(f"{entry['agent']}: {entry['reputation']:.2f}")
-    if entry['is_warlord']:
-        print("  ^ Current Warlord")
+    if entry["is_warlord"]:
+        print("  ^ current Warlord")
 ```
 
-**Reputation mechanics:**
+**The rules:**
 
-- **Starting:** Default value (0.5)
-- **On trial win:** +0.1 reputation
-- **On trial loss:** -0.05 reputation
-- **Defense bonus:** Additional +0.05 per defense (if warlord wins)
-- **Decay:** 0.01 per hour without defending (optional)
-- **Forced rotation:** After N consecutive defenses, warlord is rotated (prevents stagnation)
+- **Start:** `default_reputation`, 0.5, in each domain the agent claims.
+- **Challenger wins:** challenger +0.1, old leader -0.1, and the challenger leads the domain.
+- **Leader defends** (wins, or the verdict is a tie): leader +0.05, challenger -0.05.
+- **No challenge:** nothing changes.
+- **Forced rotation:** after `max_consecutive_defenses` (10) defences in a row, the domain
+  passes to the other claimant with the highest reputation.
+- **Eligibility:** reputation must be at least `min_reputation_to_challenge` (0.2) to challenge,
+  and it weights which eligible challenger is drawn.
+
+Reputation is held in memory. Pass `reputation_store=` (the `ReputationStore` protocol from
+dynabots-core) to also write it to your own storage.
 
 ---
 
 ## The Elder (Judge)
 
-An **Elder** evaluates trial outcomes.
+An **Elder** wraps a judge. ORC has three:
 
-ORC provides three judges:
+### MetricsJudge (no model)
 
-### MetricsJudge (No LLM)
-
-Uses numeric metrics:
+A weighted sum of three scores per attempt, by default accuracy 0.5, latency 0.3, cost 0.2:
 
 ```python
-from orc.judges import MetricsJudge
-from orc import Elder
+from orc import Elder, MetricsJudge
 
-judge = MetricsJudge(weights={
-    "accuracy": 0.5,
-    "speed": 0.3,
-    "clarity": 0.2,
-})
-
+judge = MetricsJudge(weights={"accuracy": 0.5, "latency": 0.3, "cost": 0.2})
 elder = Elder(judge=judge)
 ```
 
-Best for: Testing, local development, deterministic evaluation.
+Accuracy is 1 for a successful `TaskResult` and 0 for a failed one, unless you pass an
+`accuracy_checker`. Speed comes from the attempt's duration. The Arena records no cost, so the
+cost term is the same for both agents. Only the keys `accuracy`, `latency` and `cost` count.
+Scores less than 0.05 apart are a tie.
 
-### LLMJudge (LLM-powered)
+Good for: tests, local runs, results you can reproduce.
 
-Uses an LLM to evaluate:
+### LLMJudge (a model scores)
 
 ```python
-from orc.judges import LLMJudge
-from orc import Elder
 from dynabots_core.providers import OllamaProvider
+from orc import Elder, LLMJudge
 
-llm = OllamaProvider(model="qwen2.5:72b")
+llm = OllamaProvider(model="qwen2.5:7b")  # needs the ollama extra and a running server
 
-judge = LLMJudge(
-    llm,
-    criteria=["accuracy", "completeness", "efficiency"],
-)
-
+judge = LLMJudge(llm, criteria=["accuracy", "completeness", "efficiency"])
 elder = Elder(judge=judge)
 ```
 
-Best for: Production, nuanced evaluation, subjective criteria.
+The judge shows both results to the model and asks, in JSON, which is better against the
+criteria. The leader's result is always shown first, as Submission A.
 
-### ConsensusJudge (Multiple judges)
+Good for: subjective criteria. The verdict is as reliable as the model that gives it, and
+nothing in the repository measures that.
 
-Combines multiple judges and votes:
+### ConsensusJudge (a vote)
 
 ```python
-from orc.judges import ConsensusJudge
-from orc import Elder
+from orc import ConsensusJudge, Elder, LLMJudge, MetricsJudge
 
 judge = ConsensusJudge([
-    LLMJudge(llm1, criteria=["accuracy"]),
-    MetricsJudge(weights={"speed": 1.0}),
-    LLMJudge(llm2, criteria=["clarity"]),
+    LLMJudge(llm, criteria=["accuracy"]),
+    MetricsJudge(),
+    LLMJudge(llm, criteria=["clarity"]),
 ])
-
 elder = Elder(judge=judge)
 ```
 
-Best for: High-stakes decisions, reducing bias.
+Good for: mixing several opinions. With `require_majority=True` (the default) a winner needs
+more than half the votes, otherwise the verdict is a tie.
 
 ---
 
 ## The Arena
 
-**The Arena** is the orchestration engine.
+**The Arena** is the engine.
 
 ```python
 from orc import Arena, ArenaConfig
@@ -301,18 +280,17 @@ arena = Arena(
     agents=[grok, thrall, sylvanas],
     judge=elder.judge,
     config=ArenaConfig(
-        challenge_probability=0.3,  # 30% chance to challenge
-        min_reputation_to_challenge=0.2,  # Min rep to initiate challenge
-        challenge_cooldown_seconds=300,  # Cooldown after losing
-        max_consecutive_defenses=10,  # Force rotation after 10 wins
+        challenge_probability=0.3,        # chance an eligible agent considers challenging
+        min_reputation_to_challenge=0.2,  # lowest reputation that may challenge
+        challenge_cooldown_seconds=300,   # wait after an agent's challenge in a domain
+        max_consecutive_defenses=10,      # rotate the domain after 10 defences in a row
     ),
 )
 
-# Process a task
-result = await arena.process("Your task here")
+result = await arena.process("Your task here", domain="backend")
 ```
 
-Or use the themed wrapper:
+Or the themed wrapper, which also prints a line for each challenge, succession and verdict:
 
 ```python
 from orc import TheArena
@@ -323,52 +301,45 @@ arena = TheArena(
     challenge_probability=0.3,
 )
 
-# Same thing, themed API
-result = await arena.battle("Your task here")
+result = await arena.battle("Your task here", domain="backend")
 ```
+
+`TheArena` is a subclass of `Arena`: `battle()` is `process()`.
 
 ---
 
 ## Configuration
 
-Control arena behavior with `ArenaConfig`:
+`ArenaConfig` fields:
 
 | Setting | Default | Meaning |
 |---------|---------|---------|
-| `challenge_probability` | 0.3 | Base probability of challenge on overlap |
-| `min_reputation_to_challenge` | 0.2 | Minimum reputation to initiate challenge |
-| `challenge_cooldown_seconds` | 300 | Cooldown after losing a challenge |
-| `min_trials_for_leadership` | 1 | Trials needed to become warlord |
-| `leadership_decay_rate` | 0.01 | Reputation decay per hour idle |
-| `max_consecutive_defenses` | 10 | Force rotation after N defenses |
-| `trial_timeout_seconds` | 300 | Timeout for a single trial |
-| `parallel_trial_execution` | True | Run trial attempts in parallel |
-| `default_reputation` | 0.5 | Starting reputation for new agents |
+| `challenge_probability` | 0.3 | Chance that an eligible agent considers challenging on a task |
+| `min_reputation_to_challenge` | 0.2 | Lowest reputation that may challenge |
+| `challenge_cooldown_seconds` | 300 | Wait after an agent's challenge in a domain, win or lose |
+| `max_consecutive_defenses` | 10 | Defences in a row before the domain is passed on |
+| `trial_timeout_seconds` | 300 | Time limit for each attempt in a trial |
+| `parallel_trial_execution` | `True` | Run the two attempts at the same time |
+| `default_reputation` | 0.5 | Starting reputation |
+| `min_trials_for_leadership` | 1 | Not read by the Arena in 0.1.2 |
+| `leadership_decay_rate` | 0.01 | Not read by the Arena in 0.1.2: reputation does not decay |
 
 ---
 
 ## Warchiefs
 
-A **Warchief** is a winning warrior.
+`TheArena.get_warchief(domain)` returns a **Warchief**: the leader of a domain as an object.
 
 ```python
-from orc import TheArena
-
-arena = TheArena(warriors=[grok, thrall], elder=elder)
-
-# Get the current warchief for a domain
 warchief = arena.get_warchief("backend")
 print(f"Backend Warchief: {warchief.name}")
 print(f"Reputation: {warchief.reputation}")
 print(f"Warband size: {len(warchief.warband)}")
 ```
 
-A Warchief has:
-
-- `name` — Warrior name
-- `domain` — Domain they control
-- `reputation` — Performance score
-- `warband` — Defeated warriors they command
+A Warchief has `name`, `domain`, `reputation` and `warband`. `warband` is the list of Warriors
+you add with `warchief.command(warrior)`. The Arena does not fill it and does not hand work to
+it: it is empty unless your code adds to it.
 
 ---
 
@@ -376,13 +347,13 @@ A Warchief has:
 
 | Concept | Role |
 |---------|------|
-| **Warrior** | Competes for domain leadership |
-| **Domain** | Category of tasks; overlap triggers competition |
-| **Trial** | Head-to-head evaluation; Elder judges |
-| **Warchief** | Current domain leader |
-| **Reputation** | Performance metric; affects challenge probability |
-| **Elder** | Judge; evaluates quality |
-| **The Arena** | Engine; orchestrates everything |
-| **Succession** | Leadership change; new warchief crowned |
+| **Warrior** | Claims domains and competes for them |
+| **Domain** | A kind of task; overlap lets agents challenge each other |
+| **Trial** | Head-to-head attempt at one task, scored by the Elder |
+| **Warchief** | Current leader of a domain |
+| **Reputation** | Score per agent and domain; gates and weights challenges |
+| **Elder** | Wraps the judge |
+| **The Arena** | Engine that runs tasks, trials and leadership |
+| **Succession** | A new leader takes a domain |
 
-Next: [Model Showdown](../guides/model-showdown.md) — See it in action with real LLMs.
+Next: [Model Showdown](../guides/model-showdown.md): the same contest with real models.

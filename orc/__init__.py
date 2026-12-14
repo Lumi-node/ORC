@@ -27,7 +27,7 @@ from orc.strategies import (
 )
 from orc.themed import Elder, TheArena, Warchief, Warrior
 
-__version__ = "0.1.0"
+__version__ = "0.1.2"
 
 __all__ = [
     # Core
