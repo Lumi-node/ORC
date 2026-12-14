@@ -9,7 +9,7 @@ Example:
     from dynabots_core.providers import AnthropicProvider
 
     client = AsyncAnthropic(api_key="sk-ant-...")
-    llm = AnthropicProvider(client, model="claude-3-5-sonnet-20241022")
+    llm = AnthropicProvider(client, model="claude-opus-5-5")
 
     response = await llm.complete([
         LLMMessage(role="user", content="Hello!")
@@ -32,13 +32,13 @@ class AnthropicProvider:
     Example:
         from anthropic import AsyncAnthropic
         client = AsyncAnthropic()
-        llm = AnthropicProvider(client, model="claude-3-5-sonnet-20241022")
+        llm = AnthropicProvider(client, model="claude-opus-5-5")
     """
 
     def __init__(
         self,
         client: Any,
-        model: str = "claude-3-5-sonnet-20241022",
+        model: str = "claude-opus-5-5",
         max_tokens: int = 4096,
     ) -> None:
         """

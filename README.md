@@ -278,11 +278,12 @@ from dynabots_core.providers import AnthropicProvider, OllamaProvider, OpenAIPro
 
 local = OllamaProvider(model="qwen2.5:7b")
 openai = OpenAIProvider(AsyncOpenAI(), model="gpt-4o")
-claude = AnthropicProvider(AsyncAnthropic(), model="<a current Claude model ID>")
+claude = AnthropicProvider(AsyncAnthropic(), model="claude-opus-5-5")
 ```
 
-The OpenAI and Anthropic providers take a client you create. `AnthropicProvider` defaults to
-`claude-3-5-sonnet-20241022`, which Anthropic has retired, so pass `model=`.
+The OpenAI and Anthropic providers take a client you create. Pass `model=` to
+`AnthropicProvider`: the default in the dynabots-core release on PyPI is a Claude model that
+Anthropic has since retired.
 [`examples/model_showdown.py`](https://github.com/Lumi-node/ORC/blob/main/examples/model_showdown.py)
 runs up to three local Ollama models against each other on five coding tasks, with an
 `LLMJudge`; without Ollama it falls back to stand-ins.

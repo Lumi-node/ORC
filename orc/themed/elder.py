@@ -17,7 +17,7 @@ class Elder:
 
     Example:
         elder = Elder(
-            evaluator_model="claude-3-opus",
+            evaluator_model="claude-opus-5-5",
             evaluation_criteria="Judge based on code quality and efficiency.",
         )
 
@@ -36,7 +36,7 @@ class Elder:
         Initialize an Elder.
 
         Args:
-            evaluator_model: LLM model to use for evaluation (e.g., "claude-3-opus").
+            evaluator_model: LLM model to use for evaluation (e.g., "claude-opus-5-5").
             evaluation_criteria: Custom criteria for evaluation.
             judge: Pre-built Judge instance (overrides evaluator_model if provided).
             llm: LLMProvider instance for LLM-based judging.

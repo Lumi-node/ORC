@@ -22,7 +22,7 @@ Example:
     # Anthropic
     from dynabots_core.providers import AnthropicProvider
     from anthropic import AsyncAnthropic
-    llm = AnthropicProvider(AsyncAnthropic(), model="claude-3-5-sonnet-20241022")
+    llm = AnthropicProvider(AsyncAnthropic(), model="claude-opus-5-5")
 """
 
 from dynabots_core.providers.ollama import OllamaProvider
