@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "orc-arena"
-version = "0.1.1"
+version = "0.1.2"
 description = "Brutalist hierarchy orchestration - AI agents compete for leadership in the Arena"
 readme = "README.md"
 license = "Apache-2.0"
@@ -58,6 +58,9 @@ Repository = "https://github.com/Lumi-node/ORC"
 
 [tool.hatch.build.targets.wheel]
 packages = ["orc"]
+
+[tool.hatch.build.targets.sdist]
+include = ["orc", "tests", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "pyproject.toml"]
 
 [tool.ruff]
 line-length = 100

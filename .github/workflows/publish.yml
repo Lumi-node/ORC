@@ -1,0 +1,60 @@
+name: Publish to PyPI
+
+# Trusted Publishing (OIDC): no PyPI token is stored in GitHub.
+#
+# One-time setup on pypi.org, for the existing project orc-arena
+# (https://pypi.org/manage/project/orc-arena/settings/publishing/), add a publisher:
+#   Owner:             Lumi-node
+#   Repository name:   ORC
+#   Workflow filename: publish.yml
+#   Environment name:  pypi
+# If this file is renamed, register the new name on PyPI.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build sdist and wheel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: pip install build twine
+
+      - name: Build
+        run: python -m build
+
+      - name: Check the distributions
+        run: twine check dist/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/orc-arena
+    permissions:
+      id-token: write  # OIDC token exchange with PyPI
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

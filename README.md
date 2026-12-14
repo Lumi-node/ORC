@@ -24,7 +24,7 @@ this engine, named `dynabots-orc`, which is not on PyPI. To use ORC, install `or
 > Standard orchestration is weak. Static hierarchies are boring.
 > In ORC, leadership is earned in the Arena.
 
-**Status:** version 0.1.1, built for fun and out of curiosity: what happens when agents have to
+**Status:** version 0.1.2, built for fun and out of curiosity: what happens when agents have to
 fight for their jobs? The orc theme is on purpose. The tests cover the arena, trials, judges
 and challenge strategies. Nothing in the repository measures whether choosing agents by
 contest gives better results than assigning them by hand.
@@ -154,7 +154,7 @@ with the defaults from `ArenaConfig`.
 - **State** is kept in memory. Pass `reputation_store=` (the `ReputationStore` protocol from
   dynabots-core) to also write reputation to your own storage.
 
-Not implemented in 0.1.1, although the names exist: `ArenaConfig.leadership_decay_rate` and
+Not implemented in 0.1.2, although the names exist: `ArenaConfig.leadership_decay_rate` and
 `min_trials_for_leadership` are not read by the Arena, and a leader does not hand work to the
 agents it beat (`Warchief.command()` only keeps a list).
 
@@ -317,8 +317,8 @@ pip install "orc-arena[all]"        # all three
 | `trial_timeout_seconds` | 300 | Time limit for each attempt in a trial |
 | `parallel_trial_execution` | `True` | Run the two attempts at the same time |
 | `default_reputation` | 0.5 | Starting reputation |
-| `min_trials_for_leadership` | 1 | Not used in 0.1.1 |
-| `leadership_decay_rate` | 0.01 | Not used in 0.1.1 |
+| `min_trials_for_leadership` | 1 | Not used in 0.1.2 |
+| `leadership_decay_rate` | 0.01 | Not used in 0.1.2 |
 
 ### `Arena`
 

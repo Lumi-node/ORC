@@ -16,4 +16,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install mkdocs-material mkdocstrings[python]
-      - run: mkdocs gh-deploy --force
+      - run: mkdocs gh-deploy --force --strict
